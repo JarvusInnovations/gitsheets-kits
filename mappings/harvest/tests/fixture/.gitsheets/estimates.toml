@@ -1,0 +1,7 @@
+[gitsheet]
+root = 'estimates'
+path = '${{ issue_date: YYYY }}/${{ id }}'
+
+[gitsheet.schema]
+type = 'object'
+required = ['issue_date', 'id']

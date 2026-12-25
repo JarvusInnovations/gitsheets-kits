@@ -13,6 +13,8 @@
 # 6. records that break the rules are refused, with the error shown
 # 7. records that look odd but are allowed are accepted
 # 8. tools/check_done_through.py and its tests
+# 9. the Harvest vendor contracts accept the Harvest fixture, and the mirror
+#    validator tallies broken records (tests/test_harvest_mirror.sh)
 #
 # The reference check in step 6 needs gitsheets 2.17 or later; older tooling
 # accepts a time entry for an unknown person and the step reports a SKIP.
@@ -135,6 +137,10 @@ accept $L "a draft with a discount line and no number or dates" invoices \
 echo "== 8. finished time stays finished"
 "$here/tests/test_check_done_through.sh" | tail -1 | grep -q 'all tests passed' \
   && echo "check_done_through.py: its tests pass" || { echo "FAIL: check_done_through tests"; fail=1; }
+
+echo "== 9. the Harvest vendor contracts"
+"$here/tests/test_harvest_mirror.sh" | tail -1 | grep -q 'all tests passed' \
+  && echo "validate-mirror.sh: its tests pass" || { echo "FAIL: test_harvest_mirror"; fail=1; }
 
 if [ "$fail" -eq 0 ]; then echo "== all checks passed"; else echo "== FAILED"; fi
 exit "$fail"

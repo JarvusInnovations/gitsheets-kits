@@ -1,0 +1,7 @@
+[gitsheet]
+root = 'time-entries'
+path = '${{ user_slug }}/${{ spent_date: YYYY/MM/DD }}/${{ id }}'
+
+[gitsheet.schema]
+type = 'object'
+required = ['user_slug', 'spent_date', 'id']

@@ -1,0 +1,7 @@
+[gitsheet]
+root = 'clients'
+path = '${{ id }}'
+
+[gitsheet.schema]
+type = 'object'
+required = ['id']
