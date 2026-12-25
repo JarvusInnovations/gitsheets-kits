@@ -16,6 +16,8 @@
 #    examples, and its tests
 # 9. the Harvest vendor contracts accept the Harvest fixture, and the mirror
 #    validator tallies broken records (tests/test_harvest_mirror.sh)
+# 10. the Harvest sync against canned API pages, with no network
+#    (mappings/harvest/tests/test_harvest_sync.sh)
 #
 # The reference check in step 6 needs gitsheets 2.17 or later; older tooling
 # accepts a time entry for an unknown person and the step reports a SKIP.
@@ -168,6 +170,10 @@ python3 -I "$here/tools/check_billing.py" "$here/timesheet" "$here/ledger" | tai
 echo "== 9. the Harvest vendor contracts"
 "$here/tests/test_harvest_mirror.sh" | tail -1 | grep -q 'all tests passed' \
   && echo "validate-mirror.sh: its tests pass" || { echo "FAIL: test_harvest_mirror"; fail=1; }
+
+echo "== 10. the Harvest sync, offline"
+"$here/mappings/harvest/tests/test_harvest_sync.sh" | tail -1 | grep -q 'all tests passed' \
+  && echo "sync.sh: its tests pass" || { echo "FAIL: test_harvest_sync"; fail=1; }
 
 if [ "$fail" -eq 0 ]; then echo "== all checks passed"; else echo "== FAILED"; fi
 exit "$fail"

@@ -39,6 +39,25 @@ It reads the repository or branch and never writes to it. It prints counts only,
 
 The contracts are authored in `tools/build-harvest-contracts.py` and rendered by `tools/vendor-contracts.sh`.
 
+## Keeping a mirror up to date
+
+`sync.sh` brings an existing mirror branch up to date from the Harvest API v2. It needs `curl`, `jq`, `git` and `gitsheets-axi`, and the credentials in the environment: `HARVEST_ACCESS_TOKEN` and `HARVEST_ACCOUNT_ID`. They are handed to curl on a pipe, never on a command line, and are never printed or written to disk.
+
+```console
+$ mappings/harvest/sync.sh <mirror-repo> --branch <name> [--since <time>] [--margin <seconds>] [--dry-run]
+$ mappings/harvest/sync.sh <mirror-repo> --branch <name> --reconcile <sheet> [--from <date> --to <date>]
+```
+
+- **GET requests only.** It lists `/v2/users`, `/v2/clients`, `/v2/projects`, `/v2/tasks`, `/v2/time_entries`, `/v2/invoices`, `/v2/expenses` and `/v2/estimates` with `updated_since`, follows `links.next` through every page (it refuses a link to another host), pauses `HARVEST_PAUSE` seconds (default 0.3) after each request, and checks it got the `total_entries` the first page announced. Any status but 200 stops the run, naming the resource and status. Every list is fetched before anything is written, so a failed run writes nothing.
+- **Watermark.** The mirror's `export-runs` sheet holds one record per run: `run_id`, `started_at`, `finished_at`, `mode` (`full` or `since`), `updated_since` when one was used, and `fetched` and `api_total_entries` per API resource and `changed` per sheet. The next run asks for records updated since the latest run's `started_at`, less a safety margin (`--margin`, default 300 seconds), so a record that changed while a run was fetching is fetched again. `--since` overrides it. With no run record and no `--since`, the first run fetches everything.
+- **Same shape as the mirror.** Records are reshaped as the mirror stores them: nested objects flattened to `parent_child` keys, arrays kept as arrays of flattened objects, nulls dropped. Users keep the slug the mirror gave them; a new user gets first-last, with `-<id>` when that is taken; time entries carry `user_slug`.
+- **Loading.** Each sheet is one `gitsheets-axi upsert --branch <name>` by vendor id: one commit, or none when nothing changed. A record whose path moved (an edited `spent_date`) has its old file removed in a second commit for that sheet. Then `validate-mirror.sh` checks the branch; if it no longer validates, the run exits 1 and writes no run record, so the next run fetches the same window again. Otherwise the run record is committed. A run that changed nothing commits only its run record, which is the watermark.
+- **Deletions are never guessed.** Harvest's list endpoints do not report deleted records, so a sync never deletes. `--reconcile <sheet>` lists every id Harvest returns for the sheet, in a window for the dated sheets (time entries and expenses by `spent_date`, invoices and estimates by `issue_date`, with `--from` and `--to`), and reports the mirror's records in the same window that Harvest no longer returns. It writes nothing and exits 1 when it finds any.
+- **`--dry-run`** fetches (GET only) and prints per sheet how many records were fetched and how many an upsert would change or move. It writes nothing.
+- **Testing without the network.** `HARVEST_SYNC_STUB=<dir>` answers each request from `<dir>/<resource>/page-<n>.json`, or with the status in `page-<n>.status`. `tests/test_harvest_sync.sh` builds those pages from the fixture and proves pagination, flattening, idempotence, the watermark, an in-place update, a move, dry run, failure on a bad status and reconcile.
+
+The mirror needs an `export-runs` sheet config; `tests/fixture/.gitsheets/export-runs.toml` is one.
+
 ## The mapping scripts
 
 - `harvest_to_timesheet.py` validates a mirror with `validate-mirror.sh`, then reads it at one branch (default `HEAD`) from git objects, never the working tree, and writes one JSON Lines file per sheet, plus `report.json` with counts. A mirror that does not validate is refused: it exits non-zero and writes nothing.
@@ -81,6 +100,7 @@ time-entries/<user_slug>/<YYYY>/<MM>/<DD>/<id>.toml
 invoices/<YYYY>/<id>.toml          (line_items inside; the PDF at invoices/<YYYY>/<id>/invoice.pdf)
 expenses/<YYYY>/<MM>/<id>.toml, estimates/<YYYY>/<id>.toml   (validated, not mapped yet)
 project-task-assignments/, project-user-assignments/   (not read)
+export-runs/<run_id>.toml   (one per export or sync run: the watermark sync.sh reads; not read by the mapping)
 ```
 
 ## Keys

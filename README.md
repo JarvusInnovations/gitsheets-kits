@@ -16,7 +16,7 @@ There are two kits:
 | `contracts/` | The contracts, one file per kind of record, in the exact form gitsheets stores them. `contracts/harvestapp.com/` holds thin contracts for Harvest's own records. |
 | `timesheet/` | An example timesheet repository: settings, sample records, and monthly and yearly totals. |
 | `ledger/` | An example ledger repository holding one invoice drafted from the timesheet. |
-| `mappings/harvest/` | How Harvest data maps into these formats: validating a mirror of Harvest's records, the scripts that map it, and a back-test. |
+| `mappings/harvest/` | How Harvest data maps into these formats: keeping a mirror of Harvest's records up to date, validating it, the scripts that map it, and a back-test. |
 | `scripts/validate.sh` | Checks both examples with gitsheets, and shows that bad records are refused. |
 | `tools/` | A reference invoice producer, the accept step, the done-through and billing checks, and scripts that rebuild the contracts and examples. |
 | `tests/` | Tests for the done-through and billing checks, a markdown sheet implementing the time-entry contract, and the Harvest mirror validator. |
@@ -286,5 +286,7 @@ A vendor's own record format is a contract too. Importing from a vendor takes th
 | Vendor | Contracts | Validate a mirror |
 | --- | --- | --- |
 | Harvest | `harvestapp.com/harvest/{time-entry,user,client,project,task,invoice,expense,estimate}/v1` | `mappings/harvest/validate-mirror.sh <repo> [--branch <name>]` |
+
+To bring a mirror up to date from the API (GET only, incremental by `updated_since`), see `mappings/harvest/sync.sh`.
 
 See `mappings/harvest/README.md`. A sheet says it follows a contract with `implements = ['<name>']` in its settings, and every record it saves must then match the contract.
