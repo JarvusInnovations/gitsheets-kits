@@ -118,8 +118,12 @@ refuse $L "sent invoice without a number" invoices \
   '{"id":"bad-inv-1","customer":"acme","status":"sent","issued_on":"2027-02-01","due_on":"2027-03-03","currency":"USD","lines":[{"description":"x","amount":100}],"subtotal":100,"tax":0,"total":100}' || fail=1
 refuse $L "invoice with no lines" invoices \
   '{"id":"bad-inv-2","customer":"acme","status":"draft","currency":"USD","lines":[],"subtotal":0,"tax":0,"total":0}' || fail=1
-refuse $L "invoice with a negative total" invoices \
+refuse $L "invoice with a negative total (not marked a credit note)" invoices \
   '{"id":"bad-inv-3","customer":"acme","status":"draft","currency":"USD","lines":[{"description":"credit","amount":-100}],"subtotal":-100,"tax":0,"total":-100}' || fail=1
+refuse $L "credit note with a positive total" invoices \
+  '{"id":"bad-inv-5","customer":"acme","kind":"credit","status":"draft","currency":"USD","lines":[{"description":"x","amount":100}],"subtotal":100,"tax":0,"total":100}' || fail=1
+refuse $L "credits on an invoice that is not a credit note" invoices \
+  '{"id":"bad-inv-6","customer":"acme","credits":"2027-001","status":"draft","currency":"USD","lines":[{"description":"x","amount":100}],"subtotal":100,"tax":0,"total":100}' || fail=1
 refuse $L "invoice status outside the list" invoices \
   '{"id":"bad-inv-4","customer":"acme","status":"paid","currency":"USD","lines":[{"description":"x","amount":100}],"subtotal":100,"tax":0,"total":100}' || fail=1
 refuse $T "done-through without a date" done-through '{"person":"ana"}' || fail=1
@@ -146,6 +150,11 @@ accept $T "more than a day of minutes in one entry" time-entries \
   '{"id":"ok-4","person":"ana","date":"2027-01-08","project":"acme-support","minutes":1530}' || fail=1
 accept $L "a draft with a discount line and no number or dates" invoices \
   '{"id":"ok-inv-1","customer":"acme","status":"draft","currency":"USD","lines":[{"description":"Setup","amount":5000},{"description":"Discount","amount":-500}],"subtotal":4500,"tax":0,"total":4500}' || fail=1
+
+accept $L "a credit note: negative line and total, offsetting an invoice" invoices \
+  '{"id":"ok-cr-1","customer":"acme","kind":"credit","credits":"2027-001","status":"sent","number":"CR-1","issued_on":"2027-02-10","due_on":"2027-02-10","currency":"USD","lines":[{"description":"Refund","quantity":-1,"unit_amount":5000,"amount":-5000}],"subtotal":-5000,"tax":0,"total":-5000}' || fail=1
+accept $L "a credit note standing alone (no credits)" invoices \
+  '{"id":"ok-cr-2","customer":"acme","kind":"credit","status":"draft","currency":"USD","lines":[{"description":"Unused prepaid funds returned","amount":-2500}],"subtotal":-2500,"tax":0,"total":-2500}' || fail=1
 
 echo "== 8. finished time stays finished"
 "$here/tests/test_check_done_through.sh" | tail -1 | grep -q 'all tests passed' \

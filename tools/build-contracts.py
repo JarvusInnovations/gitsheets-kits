@@ -283,7 +283,7 @@ invoice = doc(
     'invoice', 'Invoice',
     ('A bill to a customer. The ledger owns invoice records; any producer (a timesheet tool, an invoice '
      'generator, a person) submits one as a draft, and it becomes sent when it is issued. A sent invoice '
-     'is not edited: a correction is a new invoice or a ledger journal. Whether it is paid is derived '
+     'is not edited: a correction is a new invoice, a credit note (kind = credit) or a ledger journal. Whether it is paid is derived '
      'from the ledger transactions that settle it, never stored. The rendered document the customer '
      'received is a gitsheets attachment on the record named invoice.pdf.' + EXT),
     ['id', 'customer', 'status', 'currency', 'lines', 'subtotal', 'tax', 'total'],
@@ -303,14 +303,29 @@ invoice = doc(
         'lines': {'type': 'array', 'minItems': 1, 'items': invoice_line,
                   'description': 'What is charged, in order.'},
         'subtotal': minor('The sum of the line amounts.'),
-        'tax': minor('Total tax charged; 0 when none.', minimum=0),
-        'total': minor('What the customer owes: subtotal plus tax. Never negative: money owed back to a customer is a credit, recorded in the ledger, not an invoice.', minimum=0),
+        'kind': {'type': 'string', 'enum': ['invoice', 'credit'],
+                 'description': ('invoice (the default when absent): the customer owes total, which is zero or '
+                                 'more. credit: a credit note, a document issued to the customer that gives money '
+                                 'back or reduces what they owe; its total is zero or less, and its lines carry '
+                                 'the negative amounts as issued. It is settled in the ledger like an invoice, '
+                                 'by a refund or by applying it to another invoice.')},
+        'credits': key('On a credit note: the id of the invoice it offsets, when it offsets one. Optional: a '
+                       'credit can stand alone, for example a refund of prepaid funds.'),
+        'tax': minor('Total tax charged; 0 when none. Zero or less on a credit note.'),
+        'total': minor('What the customer owes: subtotal plus tax. Zero or more on an invoice; zero or less on a credit note (kind = credit).'),
         'notes': {'type': 'string', 'description': 'Text printed on the invoice for the customer.'},
         'origin': origin(),
     },
     {
         'if': {'properties': {'status': {'const': 'draft'}}},
         'else': {'required': ['number', 'issued_on', 'due_on']},
+        'allOf': [{
+            'description': 'A credit note totals zero or less; an invoice zero or more.',
+            'if': {'required': ['kind'], 'properties': {'kind': {'const': 'credit'}}},
+            'then': {'properties': {'total': {'maximum': 0}, 'tax': {'maximum': 0}}},
+            'else': {'properties': {'total': {'minimum': 0}, 'tax': {'minimum': 0}}},
+        }],
+        'dependencies': {'credits': {'required': ['kind'], 'properties': {'kind': {'const': 'credit'}}}},
     },
     host=LEDGER,
 )

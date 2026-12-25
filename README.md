@@ -212,9 +212,11 @@ An **Invoice** is owned by a ledger, the one place that keeps every invoice and 
 | `sent_on`, `period`, `project`, `notes`, `origin` | no | When it was sent; the days it covers (`start`, `end`); the project; text for the customer; where it came from. |
 | `currency` | yes | `USD`, `EUR`, and so on. Every amount on the invoice is in it. |
 | `lines` | yes | At least one line: `description` and `amount`, with `quantity`, `unit`, `unit_amount`, `period`, `project`, `time_entries` (the ids it bills) and `refs` (other things it bills) when they apply. |
-| `subtotal`, `tax`, `total` | yes | Whole cents. `total` is subtotal plus tax and is never negative. |
+| `subtotal`, `tax`, `total` | yes | Whole cents. `total` is subtotal plus tax: zero or more on an invoice, zero or less on a credit note. |
+| `kind`, `credits` | no | `invoice` (the default) or `credit`, for a credit note; on a credit note, the id of the invoice it offsets, when it offsets one. |
 
-- **Money is whole cents.** A line's `amount` is normally quantity times `unit_amount`, rounded half up. A line may be negative, for a discount or a prepayment drawn down. Money owed back to a customer is a credit in the ledger, not an invoice.
+- **Money is whole cents.** A line's `amount` is normally quantity times `unit_amount`, rounded half up. A line may be negative, for a discount or a prepayment drawn down.
+- **A credit note is an invoice record with `kind = "credit"`.** It is the document a customer receives when money goes back to them or what they owe goes down: its lines carry the negative amounts as issued, and its total is zero or less. `credits` names the invoice it offsets when there is one; a credit can also stand alone, such as a refund of unused prepaid funds. It is settled in the ledger like any invoice, by a refund or by applying it to another invoice. One field marks it, rather than a sign alone, so a zero-total document is never ambiguous and a negative total is never an error passed off as a credit.
 - **"Paid" is not a status.** It is worked out from the ledger transactions that settle the invoice.
 - **The PDF the customer received** is attached to the record as `invoice.pdf`, for example `invoices/acme/2027-001/invoice.pdf`.
 - **Lines live inside the invoice record**, not as records of their own. An invoice is written once and then frozen. Its lines have no life outside it, and its totals must agree with them in one place. The PDF belongs to the whole invoice. Time entries are separate records for the opposite reasons: many people write them at once, each is changed on its own, and they are summed across weeks.
