@@ -1,0 +1,6 @@
+id = 1
+name = "Acme Corporation"
+is_active = true
+currency = "USD"
+created_at = "2024-01-02T10:00:00Z"
+updated_at = "2024-01-02T10:00:00Z"

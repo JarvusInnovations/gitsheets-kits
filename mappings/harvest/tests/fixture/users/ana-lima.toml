@@ -1,0 +1,13 @@
+id = 11
+slug = "ana-lima"
+first_name = "Ana"
+last_name = "Lima"
+email = "ana@example.org"
+is_active = true
+is_contractor = false
+timezone = "Eastern Time (US & Canada)"
+weekly_capacity = 144000
+default_hourly_rate = 175.0
+cost_rate = 80.0
+created_at = "2024-01-02T10:00:00Z"
+updated_at = "2026-01-02T10:00:00Z"

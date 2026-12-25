@@ -14,6 +14,7 @@ cd "$out/repo"
 
 echo "== contracts verify"
 $AXI contracts verify
+if [ -d "$out/ledger" ]; then (cd "$out/ledger" && $AXI contracts verify); fi
 
 echo "== rollups fresh"
 $AXI rollup time-entries-yearly --check | grep -E '^(result|partitions):'
