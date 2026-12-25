@@ -78,7 +78,7 @@ pattern = "^[a-z0-9]+(-[a-z0-9]+)*$"
 type = "string"
 
 [properties.seconds]
-description = "How much time, in whole seconds (one hour is 3600). This is the amount that is totalled, approved and billed; when start and end are also present it may be less than end minus start (breaks). Negative only on a correcting entry that reverses time already counted. Absent only while a timer is running."
+description = "How much time, in whole seconds (one hour is 3600). This is the amount that is totalled, approved and billed; when start and end are also present it may be less than end minus start (breaks). Negative only on a correcting entry that reverses time already counted. May be absent only while a timer is running; on a running timer it is the time already counted before the current run."
 type = "integer"
 
 [properties.start]

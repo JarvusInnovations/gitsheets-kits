@@ -66,7 +66,8 @@ time_entry = doc(
                                     'amount that is totalled, approved and billed; when start and end are '
                                     'also present it may be less than end minus start (breaks). Negative '
                                     'only on a correcting entry that reverses time already counted. '
-                                    'Absent only while a timer is running.')},
+                                    'May be absent only while a timer is running; on a running timer it '
+                                    'is the time already counted before the current run.')},
         'start': {'type': 'string', 'format': 'date-time',
                   'description': 'When the work started, as an RFC 3339 instant with its UTC offset (2027-01-04T09:00:00-05:00). Optional.'},
         'end': {'type': 'string', 'format': 'date-time',
