@@ -1,0 +1,4 @@
+[gitsheet]
+root = 'people'
+path = '${{ id }}'
+implements = ['gitsheets.io/timesheet/person/v1']

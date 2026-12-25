@@ -1,0 +1,9 @@
+# Every invoice, whoever produced it. The PDF the customer received is an
+# attachment on the record: invoices/<customer>/<id>/invoice.pdf
+[gitsheet]
+root = 'invoices'
+path = '${{ customer }}/${{ id }}'
+implements = ['gitsheets.io/ledger/invoice/v1']
+
+[gitsheet.fields.customer]
+reference = { sheet = 'customers' }

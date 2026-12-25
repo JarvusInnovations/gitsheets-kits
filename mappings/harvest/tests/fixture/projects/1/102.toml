@@ -1,0 +1,11 @@
+id = 102
+name = "Support"
+client_id = 1
+client_name = "Acme Corporation"
+is_active = true
+is_billable = true
+is_fixed_fee = false
+bill_by = "People"
+budget_by = "none"
+created_at = "2024-01-02T10:00:00Z"
+updated_at = "2024-01-02T10:00:00Z"

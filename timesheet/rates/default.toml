@@ -1,0 +1,5 @@
+amount = 15000
+currency = "USD"
+id = "default"
+notes = "Standard hourly rate"
+starts_on = "2026-01-01"

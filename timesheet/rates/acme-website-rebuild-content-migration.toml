@@ -1,0 +1,5 @@
+amount = 12000
+currency = "USD"
+id = "acme-website-rebuild-content-migration"
+project = "acme-website-rebuild"
+task = "content-migration"

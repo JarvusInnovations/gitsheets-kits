@@ -1,5 +1,249 @@
-# gitsheets-kits
+# gitsheets kits
 
-Kits for Gitsheets: contracts, bridges and apps for moving records out of other tools and into a git repository you own.
+Ready-made record formats ("contracts") for [gitsheets](https://www.npmjs.com/package/gitsheets), with example repositories and importers.
 
-Nothing here yet.
+There are two kits:
+
+- **Timesheet**: a small, vendor-neutral format a team can run its time tracking on, with rates for pricing it.
+- **Ledger invoice**: the core fields of an invoice, for the one place that keeps every invoice, whoever produced it.
+
+> Status: draft. Nothing here is published yet. Version `v1` of each contract may still change until it is released; after release it never changes, and a change becomes `v2`.
+
+## What is in this repository
+
+| Folder | What it holds |
+| --- | --- |
+| `contracts/` | The contracts, one file per kind of record, in the exact form gitsheets stores them. |
+| `timesheet/` | An example timesheet repository: settings, sample records, and monthly and yearly totals. |
+| `ledger/` | An example ledger repository holding one invoice drafted from the timesheet. |
+| `mappings/harvest/` | How Harvest data maps into these formats, the scripts that do it, and a back-test. |
+| `scripts/validate.sh` | Checks both examples with gitsheets, and shows that bad records are refused. |
+| `tools/` | A reference invoice producer, the accept step, the done-through check, and scripts that rebuild the contracts and examples. |
+| `tests/` | Tests for the done-through check, and a markdown sheet implementing the time-entry contract. |
+
+## The Timesheet format in plain language
+
+A timesheet is made of these records. Each record is one small text file.
+
+| Record | What it is | Must have | May have |
+| --- | --- | --- | --- |
+| **Time entry** | One finished block of time one person spent on one day. | `id`, `person`, `date`, `seconds` | `project`, `task`, `notes`, `billable`, `start`, `end`, `tags`, `billed`, `invoice`, `corrects`, `origin` |
+| **Person** | Someone who records time. | `id`, `name` | `email`, `timezone`, `active`, `origin` |
+| **Client** | An organisation the work is for. | `id`, `name` | `active`, `origin` |
+| **Project** | A body of work time is recorded against. | `id`, `name` | `client`, `code`, `billable`, `starts_on`, `ends_on`, `active`, `origin` |
+| **Task** | A kind of work, such as Design or Meetings. | `id`, `name` | `project`, `billable`, `active`, `origin` |
+| **Done through** (optional) | The date up to which one person's time is finished. | `person`, `through` | `updated_at`, `origin` |
+| **Rate** | What an hour of billable time is charged at. | `id`, `amount`, `currency` | `project`, `task`, `person`, `starts_on`, `ends_on`, `notes`, `origin` |
+
+Here is a time entry. Ana spent three hours on design for the website rebuild on 4 January 2027, and it has been billed on invoice 2027-001:
+
+```toml
+billable = true
+billed = true
+date = "2027-01-04"
+id = "01jgx3m4k8w5r7t2v9b6n0c1d3"
+invoice = "2027-001"
+notes = "Homepage layout, second round"
+person = "ana"
+project = "acme-website-rebuild"
+seconds = 10800
+task = "design"
+```
+
+### How each part works
+
+**Time is counted in seconds.** One hour is `3600`, a quarter hour is `900`. Seconds are the smallest unit that holds every tracker's figures exactly: Harvest keeps hundredths of an hour (36 seconds each), and others keep whole minutes or seconds. Whole numbers also add up exactly. Apps show hours; the file keeps seconds.
+
+**Every entry is finished.** `seconds` is always there. A timer app keeps its own state while the clock runs and writes an entry when it stops.
+
+**Start and end times are optional.** Many people enter "2 hours on Tuesday", so `seconds` is what counts. An app that knows when the work began and stopped can add `start` and `end`, with the time zone offset: `2027-01-05T22:30:00-05:00`. `seconds` can be less than end minus start, to leave out breaks. `end` needs a `start`. A `start` on its own only says when the work began.
+
+**The date is the person's own day.** `date` is the day the time counts toward, in the person's local time. Work that runs past midnight counts toward the day it started. Time entries are filed by person and date, for example `time-entries/ana/2027/01/04/<id>.toml`, so each person's week is one folder.
+
+**Notes are written for the client.** `notes` is a short description of the work that can be given to the client as is: it may appear on an invoice line or in a progress report. Keep it to one line. Most notes run under 100 characters. In ten years of one real team's entries, the median note was 25 characters, nine in ten were under 80, and fewer than 2 in 100 were over 200. There is no limit in the contract, so imports never fail on a long note.
+
+**Billable is a yes or no.** `billable = true` means this time may be charged to a client. What it is charged at lives in Rate records, never on the entry.
+
+**Billed time is not edited.** `billed = true` marks time that is on an invoice, and `invoice` names the invoice. An entry that is billed should not be edited. To fix one, add a new entry with negative `seconds` and `corrects` set to the id of the entry it fixes. `corrects` is recommended but not required, because time imported from elsewhere may carry corrections with no link.
+
+**Identity.** Every record has an `id` that never changes and is never reused. People, clients, projects and tasks use short readable ids (`ana`, `acme-website-rebuild`). Time entries use a generated id, normally a lowercase [ULID](https://github.com/ulid/spec). Time entries name their person, project and task by those ids, and gitsheets refuses an entry that names a record that does not exist.
+
+**Where a record came from.** A record imported from another system keeps `origin`: the system name, a colon, and that system's id, such as `harvest:time_entries/1690432003`. Importing again finds the record by its `origin` and keeps its id, so a rename in the other system never moves or duplicates a record.
+
+**Tasks can be shared or belong to one project.** A task with no `project` can be used on any project. A task with a `project` belongs to that project only.
+
+### Done through
+
+An entry can say how much time was spent, but not that time is finished. One small record per person says that:
+
+```toml
+# done-through/ana.toml
+person = "ana"
+through = "2027-01-05"
+updated_at = "2027-01-06T09:10:00-05:00"
+```
+
+- **Every day up to and including `through` is finished** for that person. That includes days with no entries, which count as zero hours.
+- **With no record, nothing is stated as finished.** That is never an error.
+- **It is its own sheet**, `done-through/<person>.toml`, not a field on the person record. The person record is written by an administrator and shared with other apps, while this date is moved by the person, or their agent, every week. Review rules and code owners work per file, so the two need different files.
+
+**Rules a tool enforces.** JSON Schema checks one record at a time, so these are checked by `tools/check_done_through.py`, between two commits or against the working tree. Run it in CI:
+
+1. `through` only moves forward.
+2. No time entry dated on or before a person's `through` is added, changed or removed. The exceptions are a correcting entry (one with `corrects`), and the billing fields `billed` and `invoice`, which accepting an invoice sets.
+3. A period is complete for a person when their `through` is on or after its last day.
+
+```console
+$ python3 -I tools/check_done_through.py <repo> --from origin/main     # working tree against main
+```
+
+**What you can build on it:**
+
+- **Submit through a date.** A person finishes their time up to any day, not only a week's end, by moving `through` forward in the same change as their last entries. A week is a shortcut: submit through Friday or Sunday.
+- **Month close.** A month is closed when everyone's `through` is on or after its last day.
+- **Invoice runs.** A producer can refuse a period someone has not finished: `tools/draft_invoices.py --require-done-through`.
+- **Review, where you want it,** is a pull request that moves `through`, with branch protection and code owners on `done-through/`. No status field is needed.
+
+### Rates
+
+A Rate record says what one hour of billable time is charged at, from a date, for a scope:
+
+```toml
+# rates/acme-website-rebuild-content-migration.toml
+amount = 12000            # 120.00 per hour, in cents
+currency = "USD"
+id = "acme-website-rebuild-content-migration"
+project = "acme-website-rebuild"
+task = "content-migration"
+```
+
+- **Amounts are whole cents** (or the smallest unit of the currency), never decimals: `amount = 12000` is 120.00.
+- **Scope** is any of `project`, `task` and `person`. A field left out matches everything, so a rate with none of them is the default for everyone.
+- **Dates:** `starts_on` is the first day it applies. A newer rate for the same scope replaces it from its own `starts_on`; `ends_on` can stop it earlier.
+
+**Which rate prices an entry.** Take the rates whose dates cover the entry's date and whose scope fields all match the entry. Then pick the most specific, in this order:
+
+1. project, task and person
+2. project and task
+3. project and person
+4. task and person
+5. project
+6. task
+7. person
+8. none (the default)
+
+Within one scope, the rate with the latest `starts_on` wins. Two rates with the same scope and the same `starts_on` are a mistake in the data. An entry with no matching rate has no price, and a producer leaves it off the invoice and reports it.
+
+**What rates cannot express:** a rate per client (give each project its own rate), a fixed fee or retainer (that is an invoice line, not time times rate), discounts and caps, rates that depend on the number of hours, overtime, and cost rates (what a person costs you). Each of these is either an invoice-time decision or a separate contract.
+
+### Adding your own fields
+
+The contract is a minimum. Your records may carry any other fields you need, and gitsheets keeps them. Rules that only matter to you, such as "every entry must have a project", go in your own sheet settings, not in the contract.
+
+**Name your own fields with an `x_` prefix**, so that a later version of the contract can never use the same name for something else. Use `x_<your-name>_<field>` for one field, or an `[x_<your-name>]` group for several:
+
+```toml
+x_acme_cost_center = "operations"
+x_acme_detail = "https://example.org/acme/website/pull/42"   # a link to the full work log
+
+[x_harvest]                         # what an import kept from its source
+created_at = "2026-12-14T17:02:11Z"
+rounded_hours = 1.5
+```
+
+A private work log belongs in your own field, never in `notes`, which may be shown to the client. If you want long, formatted detail, a sheet can be stored as markdown with your field as the body (`[gitsheet.format] type = 'markdown'`, `body = 'x_acme_detail'`). That is not the default, but it still follows the contract: `tests/test_markdown_sheet.sh` shows a markdown sheet passing every check.
+
+### Adding your own workflow
+
+The contract has no approval step, because every organisation reviews time differently. Add yours beside the entries, without touching the contract. The example has a `week-approvals` sheet with one record per person per week:
+
+```toml
+# week-approvals/ana/2027/01.toml
+approved_by = "ben"
+approved_on = "2027-01-11"
+person = "ana"
+status = "approved"
+week = "2027-01-04"
+```
+
+Its settings (`timesheet/.gitsheets/week-approvals.toml`) have their own schema and no contract. A simpler option is a field on each entry, such as `x_acme_approved_by = "ben"`. Either way, entries and other tools are unaffected.
+
+### What is deliberately not in v1
+
+- Approval and review (see above)
+- Running timers: a timer app keeps its own state
+- Who may see or edit what (permissions)
+- Which people and tasks are allowed on which project (assignments)
+- Time off (leave). It is a different kind of fact from time worked, and will get its own contract later (person, date range, kind). Until then an organisation may keep logging it to a project of its own, as many trackers have it do.
+- Rounding: store the real time, and round when you invoice (`tools/draft_invoices.py --round-up-minutes 30`)
+- Budgets, cost rates and fixed fees
+
+## Invoices
+
+An **Invoice** is owned by a ledger, the one place that keeps every invoice and its core fields. Many producers can submit one: a timesheet tool, an invoice generator, a person.
+
+| Field | Must have | What it is |
+| --- | --- | --- |
+| `id` | yes | Never renamed. Ledger transactions settle the invoice by this id. |
+| `number` | once sent | The number the customer sees. May equal `id`. |
+| `customer` | yes | The id of a customer record in the ledger. |
+| `status` | yes | `draft` (submitted, may change), `sent` (issued, frozen) or `void` (cancelled, kept, counts nowhere). |
+| `issued_on`, `due_on` | once sent | Dates, `YYYY-MM-DD`. |
+| `sent_on`, `period`, `project`, `notes`, `origin` | no | When it was sent; the days it covers (`start`, `end`); the project; text for the customer; where it came from. |
+| `currency` | yes | `USD`, `EUR`, and so on. Every amount on the invoice is in it. |
+| `lines` | yes | At least one line: `description` and `amount`, with `quantity`, `unit`, `unit_amount`, `period`, `project`, `time_entries` (the ids it bills) and `refs` (other things it bills) when they apply. |
+| `subtotal`, `tax`, `total` | yes | Whole cents. `total` is subtotal plus tax and is never negative. |
+
+- **Money is whole cents.** A line's `amount` is normally quantity times `unit_amount`, rounded half up. A line may be negative, for a discount or a prepayment drawn down. Money owed back to a customer is a credit in the ledger, not an invoice.
+- **"Paid" is not a status.** It is worked out from the ledger transactions that settle the invoice.
+- **The PDF the customer received** is attached to the record as `invoice.pdf`, for example `invoices/acme/2027-001/invoice.pdf`.
+- **Lines live inside the invoice record**, not as records of their own. An invoice is written once and then frozen. Its lines have no life outside it, and its totals must agree with them in one place. The PDF belongs to the whole invoice. Time entries are separate records for the opposite reasons: many people write them at once, each is changed on its own, and they are summed across weeks.
+
+**Accepting an invoice.** When the ledger records an invoice as sent, every time entry named in its lines' `time_entries` gets `billed = true` and `invoice = <the invoice's id>`, in one commit. Nothing else in the timesheet changes. A draft changes nothing. Voiding the invoice reverses exactly that. `tools/accept_invoice.py` prints those changed entries for one `gitsheets upsert`:
+
+```console
+$ python3 -I tools/accept_invoice.py timesheet/ invoice.json \
+    | gitsheets upsert time-entries - --message "accept invoice 2027-001"
+```
+
+**Drafting an invoice from time.** `tools/draft_invoices.py` is a small reference producer. For a period and a customer it takes the billable, unbilled entries and prices each one with its rate. It then groups them into lines by project, project and task, person, entry or one line, and writes draft invoices:
+
+```console
+$ python3 -I tools/draft_invoices.py timesheet/ --from 2027-01-01 --to 2027-01-31 \
+    --customer acme --group project-task [--round-up-minutes 30]
+```
+
+The invoice in `ledger/` was made this way from the sample entries and rates, and `scripts/validate.sh` checks that it still matches.
+
+## Using the examples
+
+Each example's `.gitsheets/` folder holds its sheet settings, and `.gitsheets/contracts/` holds copies of the contracts it follows. The copies are byte for byte the same as the files in `contracts/`. Sheets whose names end in `-monthly` or `-yearly` hold totals that gitsheets computes on every commit; never edit them by hand.
+
+To check everything:
+
+```console
+scripts/validate.sh
+```
+
+This needs `gitsheets-axi`. The checks that refuse records naming something that does not exist need gitsheets 2.17 or later. To run them with the latest release without installing it:
+
+```console
+SHEETS_AXI="npx -y -p gitsheets-axi@latest gitsheets-axi" scripts/validate.sh
+```
+
+To start your own timesheet, copy `timesheet/.gitsheets/` into a new git repository, delete the sheets you do not want (`week-approvals`, `done-through`), and add records with `gitsheets upsert` or `gitsheets-axi upsert`.
+
+## Contract names
+
+| Contract | Name |
+| --- | --- |
+| Time entry | `gitsheets.io/timesheet/time-entry/v1` |
+| Person | `gitsheets.io/timesheet/person/v1` |
+| Client | `gitsheets.io/timesheet/client/v1` |
+| Project | `gitsheets.io/timesheet/project/v1` |
+| Task | `gitsheets.io/timesheet/task/v1` |
+| Done through | `gitsheets.io/timesheet/done-through/v1` |
+| Rate | `gitsheets.io/timesheet/rate/v1` |
+| Invoice | `gitsheets.io/ledger/invoice/v1` |
+
+Each is stored at `contracts/<name>.toml`. A sheet says it follows a contract with `implements = ['<name>']` in its settings, and every record it saves must then match the contract.

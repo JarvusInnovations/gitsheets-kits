@@ -1,0 +1,94 @@
+"$id" = "https://gitsheets.io/timesheet/time-entry/v1"
+"$schema" = "http://json-schema.org/draft-07/schema#"
+description = "One finished block of time one person spent on one day. The amount of time is seconds; start and end are optional detail. Fields not defined here are allowed; name your own with an x_ prefix (x_<namespace>_<name>, or a table x_<namespace>) so a later contract version can never collide with them."
+required = ["id", "person", "date", "seconds"]
+title = "Time entry"
+type = "object"
+
+[dependencies]
+end = ["start"]
+
+[properties.billable]
+description = "Whether this time may be charged to a client. Absent means not stated (treat as not billable). What it is charged at is a rate (gitsheets.io/timesheet/rate/v1), never part of the entry."
+type = "boolean"
+
+[properties.billed]
+description = "True once this time is on an invoice. A billed entry should not be edited; change it with a correcting entry instead."
+type = "boolean"
+
+[properties.corrects]
+description = "On a correcting entry: the id of the entry it adjusts. Recommended whenever seconds is negative, but not required: time imported from elsewhere may carry corrections with no link."
+maxLength = 128
+minLength = 1
+pattern = "^[a-z0-9]+(-[a-z0-9]+)*$"
+type = "string"
+
+[properties.date]
+description = "The calendar day the time counts toward, in the person's own local time, as YYYY-MM-DD. It is the day of start when there is one, even if the work ran past midnight."
+format = "date"
+type = "string"
+
+[properties.end]
+description = "When the work stopped, RFC 3339 with offset. Optional; requires start."
+format = "date-time"
+type = "string"
+
+[properties.id]
+description = "Stable identifier of this entry, unique in its sheet and never reused. Apps generate a lowercase ULID; importers may derive one from the source id (harvest-123)."
+maxLength = 128
+minLength = 1
+pattern = "^[a-z0-9]+(-[a-z0-9]+)*$"
+type = "string"
+
+[properties.invoice]
+description = "The invoice this time was billed on: the id of an invoice record (gitsheets.io/ledger/invoice/v1), or a <system>:<id> reference to an invoice kept elsewhere. Optional; billed can be true without it."
+minLength = 1
+type = "string"
+
+[properties.notes]
+description = "A short description of the work, written so it can be given to the client as is: it may appear on an invoice line or in a progress report. A private work log belongs in an extension field. No maximum length."
+type = "string"
+
+[properties.origin]
+description = "Where this record came from, when it was created in another system: <system>:<that system's id>, for example harvest:time_entries/123 or toggl:time_entries/456. The part before the first colon names the system in lowercase; the rest is opaque to this contract. Leave it out for records created here. Importers use it to find a record again on re-import."
+pattern = '^[a-z][a-z0-9+.-]*:[^\s]+$'
+type = "string"
+
+[properties.person]
+description = "The person who did the work: the id of a person record."
+maxLength = 128
+minLength = 1
+pattern = "^[a-z0-9]+(-[a-z0-9]+)*$"
+type = "string"
+
+[properties.project]
+description = "The project the time was spent on: the id of a project record. Optional in the contract; an organisation may require it in its own sheet schema."
+maxLength = 128
+minLength = 1
+pattern = "^[a-z0-9]+(-[a-z0-9]+)*$"
+type = "string"
+
+[properties.seconds]
+description = "How much time, in whole seconds (one hour is 3600). This is the amount that is totalled and billed; when start and end are also present it may be less than end minus start (breaks). Negative only on a correcting entry that reverses time already counted; such an entry should name the entry it adjusts in corrects."
+type = "integer"
+
+[properties.start]
+description = "When the work began, as an RFC 3339 instant with its UTC offset (2027-01-04T09:00:00-05:00). Optional. On its own it says only that the work began at that time."
+format = "date-time"
+type = "string"
+
+[properties.tags]
+description = "Free-form labels."
+type = "array"
+uniqueItems = true
+
+[properties.tags.items]
+minLength = 1
+type = "string"
+
+[properties.task]
+description = "What kind of work it was: the id of a task record. Optional."
+maxLength = 128
+minLength = 1
+pattern = "^[a-z0-9]+(-[a-z0-9]+)*$"
+type = "string"

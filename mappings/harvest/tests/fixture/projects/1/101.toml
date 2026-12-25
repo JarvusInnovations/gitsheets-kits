@@ -1,0 +1,12 @@
+id = 101
+name = "Website rebuild"
+client_id = 1
+client_name = "Acme Corporation"
+code = "AC-104"
+is_active = true
+is_billable = true
+is_fixed_fee = false
+bill_by = "Tasks"
+budget_by = "none"
+created_at = "2024-01-02T10:00:00Z"
+updated_at = "2024-01-02T10:00:00Z"

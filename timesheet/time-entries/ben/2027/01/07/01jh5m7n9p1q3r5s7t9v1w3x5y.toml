@@ -1,0 +1,11 @@
+billable = true
+billed = true
+corrects = "harvest-1000001"
+date = "2027-01-07"
+id = "01jh5m7n9p1q3r5s7t9v1w3x5y"
+invoice = "2027-001"
+notes = "Correction: half an hour on 14 December was billed twice"
+person = "ben"
+project = "acme-support"
+seconds = -1800
+task = "development"

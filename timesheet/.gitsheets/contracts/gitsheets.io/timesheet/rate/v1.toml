@@ -1,0 +1,63 @@
+"$id" = "https://gitsheets.io/timesheet/rate/v1"
+"$schema" = "http://json-schema.org/draft-07/schema#"
+description = "What one hour of billable time is charged at, from a date, for a scope. A rate names any of project, task and person; the ones it leaves out match everything, so a rate with none of them is the default for all time. To price a billable time entry, take the rates whose dates cover the entry's date and whose every named scope matches the entry, then pick the most specific: a rate naming more of project, task and person beats one naming fewer; between rates naming the same number, one naming project beats one that does not, then one naming task; between rates with the same scope, the later starts_on wins. Two rates with the same scope and the same starts_on are a data error. An entry with no matching rate has no price. Fields not defined here are allowed; name your own with an x_ prefix (x_<namespace>_<name>, or a table x_<namespace>) so a later contract version can never collide with them."
+required = ["id", "amount", "currency"]
+title = "Rate"
+type = "object"
+
+[properties.amount]
+description = "The charge for one hour. Integer minor units of the currency (cents for USD: 1250 is 12.50)."
+minimum = 0
+type = "integer"
+
+[properties.currency]
+description = "ISO 4217 currency code in capitals (USD, EUR). Every amount on the record is in this currency."
+pattern = "^[A-Z]{3}$"
+type = "string"
+
+[properties.ends_on]
+description = "Last day the rate applies, YYYY-MM-DD (inclusive). Absent: until replaced. A later rate with the same scope replaces it from its own starts_on whether or not this is set."
+format = "date"
+type = "string"
+
+[properties.id]
+description = "Stable identifier of this rate (ana-2027 or acme-website-rebuild-design)."
+maxLength = 128
+minLength = 1
+pattern = "^[a-z0-9]+(-[a-z0-9]+)*$"
+type = "string"
+
+[properties.notes]
+description = "Why this rate exists, for people."
+type = "string"
+
+[properties.origin]
+description = "Where this record came from, when it was created in another system: <system>:<that system's id>, for example harvest:time_entries/123 or toggl:time_entries/456. The part before the first colon names the system in lowercase; the rest is opaque to this contract. Leave it out for records created here. Importers use it to find a record again on re-import."
+pattern = '^[a-z][a-z0-9+.-]*:[^\s]+$'
+type = "string"
+
+[properties.person]
+description = "Applies only to time recorded by this person: the id of a person record."
+maxLength = 128
+minLength = 1
+pattern = "^[a-z0-9]+(-[a-z0-9]+)*$"
+type = "string"
+
+[properties.project]
+description = "Applies only to time on this project: the id of a project record."
+maxLength = 128
+minLength = 1
+pattern = "^[a-z0-9]+(-[a-z0-9]+)*$"
+type = "string"
+
+[properties.starts_on]
+description = "First day the rate applies, YYYY-MM-DD. Absent: since always."
+format = "date"
+type = "string"
+
+[properties.task]
+description = "Applies only to time with this task: the id of a task record."
+maxLength = 128
+minLength = 1
+pattern = "^[a-z0-9]+(-[a-z0-9]+)*$"
+type = "string"

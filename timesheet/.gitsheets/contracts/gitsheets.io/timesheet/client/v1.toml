@@ -1,0 +1,27 @@
+"$id" = "https://gitsheets.io/timesheet/client/v1"
+"$schema" = "http://json-schema.org/draft-07/schema#"
+description = "An organisation that work is done for. Fields not defined here are allowed; name your own with an x_ prefix (x_<namespace>_<name>, or a table x_<namespace>) so a later contract version can never collide with them."
+required = ["id", "name"]
+title = "Client"
+type = "object"
+
+[properties.active]
+description = "False when the record is archived and should not be offered for new time. Absent means active."
+type = "boolean"
+
+[properties.id]
+description = "Stable, human-readable identifier (acme)."
+maxLength = 128
+minLength = 1
+pattern = "^[a-z0-9]+(-[a-z0-9]+)*$"
+type = "string"
+
+[properties.name]
+description = "Name to show."
+minLength = 1
+type = "string"
+
+[properties.origin]
+description = "Where this record came from, when it was created in another system: <system>:<that system's id>, for example harvest:time_entries/123 or toggl:time_entries/456. The part before the first colon names the system in lowercase; the rest is opaque to this contract. Leave it out for records created here. Importers use it to find a record again on re-import."
+pattern = '^[a-z][a-z0-9+.-]*:[^\s]+$'
+type = "string"

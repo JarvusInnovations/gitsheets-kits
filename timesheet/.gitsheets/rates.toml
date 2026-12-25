@@ -1,0 +1,15 @@
+# What an hour of billable time is charged at. Kept apart from time entries:
+# an entry never carries money, and a rate change never rewrites history.
+[gitsheet]
+root = 'rates'
+path = '${{ id }}'
+implements = ['gitsheets.io/timesheet/rate/v1']
+
+[gitsheet.fields.project]
+reference = { sheet = 'projects' }
+
+[gitsheet.fields.task]
+reference = { sheet = 'tasks' }
+
+[gitsheet.fields.person]
+reference = { sheet = 'people' }

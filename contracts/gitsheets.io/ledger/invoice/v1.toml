@@ -1,0 +1,173 @@
+"$id" = "https://gitsheets.io/ledger/invoice/v1"
+"$schema" = "http://json-schema.org/draft-07/schema#"
+description = "A bill to a customer. The ledger owns invoice records; any producer (a timesheet tool, an invoice generator, a person) submits one as a draft, and it becomes sent when it is issued. A sent invoice is not edited: a correction is a new invoice or a ledger journal. Whether it is paid is derived from the ledger transactions that settle it, never stored. The rendered document the customer received is a gitsheets attachment on the record named invoice.pdf. Fields not defined here are allowed; name your own with an x_ prefix (x_<namespace>_<name>, or a table x_<namespace>) so a later contract version can never collide with them."
+required = ["id", "customer", "status", "currency", "lines", "subtotal", "tax", "total"]
+title = "Invoice"
+type = "object"
+
+[else]
+required = ["number", "issued_on", "due_on"]
+
+[if.properties.status]
+const = "draft"
+
+[properties.currency]
+description = "ISO 4217 currency code in capitals (USD, EUR). Every amount on the record is in this currency."
+pattern = "^[A-Z]{3}$"
+type = "string"
+
+[properties.customer]
+description = "Who is billed: the id of a customer record in the ledger."
+maxLength = 128
+minLength = 1
+pattern = "^[a-z0-9]+(-[a-z0-9]+)*$"
+type = "string"
+
+[properties.due_on]
+description = "When payment is due, YYYY-MM-DD. Required once sent."
+format = "date"
+type = "string"
+
+[properties.id]
+description = "Stable identifier, never renamed. Ledger transactions settle the invoice by this id."
+maxLength = 128
+minLength = 1
+pattern = "^[a-z0-9]+(-[a-z0-9]+)*$"
+type = "string"
+
+[properties.issued_on]
+description = "The invoice date, YYYY-MM-DD. Required once sent."
+format = "date"
+type = "string"
+
+[properties.lines]
+description = "What is charged, in order."
+minItems = 1
+type = "array"
+
+[properties.lines.items]
+description = "One line of the invoice."
+required = ["description", "amount"]
+type = "object"
+
+[properties.lines.items.properties.amount]
+description = "The line total, and the amount that counts: normally quantity times unit_amount, rounded half up to a whole minor unit. Negative for a deduction shown on the invoice, such as a discount or a prepayment drawn down. Integer minor units of the currency (cents for USD: 1250 is 12.50)."
+type = "integer"
+
+[properties.lines.items.properties.description]
+description = "What the line charges for, as the customer reads it."
+minLength = 1
+type = "string"
+
+[properties.lines.items.properties.period]
+description = "The days this line covers, when they differ from the invoice period."
+required = ["start", "end"]
+type = "object"
+
+[properties.lines.items.properties.period.properties.end]
+description = "Last day covered, YYYY-MM-DD (inclusive)."
+format = "date"
+type = "string"
+
+[properties.lines.items.properties.period.properties.start]
+description = "First day covered, YYYY-MM-DD."
+format = "date"
+type = "string"
+
+[properties.lines.items.properties.project]
+description = "The project this line bills, when there is one."
+maxLength = 128
+minLength = 1
+pattern = "^[a-z0-9]+(-[a-z0-9]+)*$"
+type = "string"
+
+[properties.lines.items.properties.quantity]
+description = "How many units, for example 12.5 (hours). Optional for a flat charge."
+type = "number"
+
+[properties.lines.items.properties.refs]
+description = "Other things this line bills, as <system>:<id> references (an expense, a milestone)."
+type = "array"
+uniqueItems = true
+
+[properties.lines.items.properties.refs.items]
+pattern = '^[a-z][a-z0-9+.-]*:[^\s]+$'
+type = "string"
+
+[properties.lines.items.properties.time_entries]
+description = "The time entries this line bills, by id (gitsheets.io/timesheet/time-entry/v1)."
+type = "array"
+uniqueItems = true
+
+[properties.lines.items.properties.time_entries.items]
+pattern = "^[a-z0-9]+(-[a-z0-9]+)*$"
+type = "string"
+
+[properties.lines.items.properties.unit]
+description = "What quantity counts: hour, day, month, each."
+minLength = 1
+type = "string"
+
+[properties.lines.items.properties.unit_amount]
+description = "The charge for one unit. Integer minor units of the currency (cents for USD: 1250 is 12.50)."
+type = "integer"
+
+[properties.notes]
+description = "Text printed on the invoice for the customer."
+type = "string"
+
+[properties.number]
+description = "The invoice number the customer sees. Required once sent. May equal id."
+minLength = 1
+type = "string"
+
+[properties.origin]
+description = "Where this record came from, when it was created in another system: <system>:<that system's id>, for example harvest:time_entries/123 or toggl:time_entries/456. The part before the first colon names the system in lowercase; the rest is opaque to this contract. Leave it out for records created here. Importers use it to find a record again on re-import."
+pattern = '^[a-z][a-z0-9+.-]*:[^\s]+$'
+type = "string"
+
+[properties.period]
+description = "The days the invoice covers."
+required = ["start", "end"]
+type = "object"
+
+[properties.period.properties.end]
+description = "Last day covered, YYYY-MM-DD (inclusive)."
+format = "date"
+type = "string"
+
+[properties.period.properties.start]
+description = "First day covered, YYYY-MM-DD."
+format = "date"
+type = "string"
+
+[properties.project]
+description = "The project the invoice is for, when it is for one."
+maxLength = 128
+minLength = 1
+pattern = "^[a-z0-9]+(-[a-z0-9]+)*$"
+type = "string"
+
+[properties.sent_on]
+description = "When it was sent to the customer, YYYY-MM-DD, if different from issued_on."
+format = "date"
+type = "string"
+
+[properties.status]
+description = "draft: submitted, not yet issued; may change. sent: issued to the customer; frozen. void: cancelled after issue; kept, and counts nowhere."
+enum = ["draft", "sent", "void"]
+type = "string"
+
+[properties.subtotal]
+description = "The sum of the line amounts. Integer minor units of the currency (cents for USD: 1250 is 12.50)."
+type = "integer"
+
+[properties.tax]
+description = "Total tax charged; 0 when none. Integer minor units of the currency (cents for USD: 1250 is 12.50)."
+minimum = 0
+type = "integer"
+
+[properties.total]
+description = "What the customer owes: subtotal plus tax. Never negative: money owed back to a customer is a credit, recorded in the ledger, not an invoice. Integer minor units of the currency (cents for USD: 1250 is 12.50)."
+minimum = 0
+type = "integer"

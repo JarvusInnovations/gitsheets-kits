@@ -1,0 +1,13 @@
+# One record per person: the date up to which their time is finished.
+#   done-through/ana.toml
+# Its own sheet, not a field on the person record: people records are written
+# by an administrator and shared with other apps, while this date is moved by
+# the person or their agent every week, and review rules and code owners work
+# per file path.
+[gitsheet]
+root = 'done-through'
+path = '${{ person }}'
+implements = ['gitsheets.io/timesheet/done-through/v1']
+
+[gitsheet.fields.person]
+reference = { sheet = 'people' }
