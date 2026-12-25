@@ -52,9 +52,10 @@ EXT = (' Fields not defined here are allowed; name your own with an x_ prefix '
 
 time_entry = doc(
     'time-entry', 'Time entry',
-    ('One finished block of time one person spent on one day. The amount of time is seconds; '
-     'start and end are optional detail.' + EXT),
-    ['id', 'person', 'date', 'seconds'],
+    ('One finished block of time one person spent on one day, on one project. The amount of time is '
+     'whole minutes; start and end are optional detail. Only finished time is recorded: a running timer '
+     'is not an entry, and an app writes the entry when the timer stops.' + EXT),
+    ['id', 'person', 'date', 'minutes', 'project'],
     {
         'id': key('Stable identifier of this entry, unique in its sheet and never reused. Apps generate a '
                   'lowercase ULID; importers may derive one from the source id (harvest-123).'),
@@ -63,19 +64,19 @@ time_entry = doc(
                  'description': ('The calendar day the time counts toward, in the person\'s own local '
                                  'time, as YYYY-MM-DD. It is the day of start when there is one, even if '
                                  'the work ran past midnight.')},
-        'seconds': {'type': 'integer',
-                    'description': ('How much time, in whole seconds (one hour is 3600). This is the '
-                                    'amount that is totalled and billed; when start and end are also '
-                                    'present it may be less than end minus start (breaks). Negative only on '
-                                    'a correcting entry that reverses time already counted; such an entry '
-                                    'should name the entry it adjusts in corrects.')},
+        'minutes': {'type': 'integer', 'not': {'const': 0},
+                    'description': ('How much time, in whole minutes (one hour is 60). This is the amount '
+                                    'that is totalled and billed; when start and end are also present it may '
+                                    'be less than end minus start (breaks). Never zero. Negative only on a '
+                                    'correcting entry, one that takes back time already counted; such an '
+                                    'entry should name the entry it adjusts in corrects.')},
         'start': {'type': 'string', 'format': 'date-time',
                   'description': ('When the work began, as an RFC 3339 instant with its UTC offset '
                                   '(2027-01-04T09:00:00-05:00). Optional. On its own it says only that the '
                                   'work began at that time.')},
         'end': {'type': 'string', 'format': 'date-time',
                 'description': 'When the work stopped, RFC 3339 with offset. Optional; requires start.'},
-        'project': key('The project the time was spent on: the id of a project record. Optional in the contract; an organisation may require it in its own sheet schema.'),
+        'project': key('The project the time was spent on: the id of a project record. Every entry names one.'),
         'task': key('What kind of work it was: the id of a task record. Optional.'),
         'notes': {'type': 'string',
                   'description': ('A short description of the work, written so it can be given to the client '
@@ -89,16 +90,19 @@ time_entry = doc(
                  'items': {'type': 'string', 'minLength': 1},
                  'description': 'Free-form labels.'},
         'billed': {'type': 'boolean',
-                   'description': ('True once this time is on an invoice. A billed entry should not be '
-                                   'edited; change it with a correcting entry instead.')},
+                   'description': ('True once this time is billed. With invoice, it was billed on that '
+                                   'invoice. Without invoice, it was billed outside any invoice record, for '
+                                   'example marked billed by hand in the system it came from. A billed entry '
+                                   'should not be edited; change it with a correcting entry instead.')},
         'invoice': {'type': 'string', 'minLength': 1,
                     'description': ('The invoice this time was billed on: the id of an invoice record '
                                     '(gitsheets.io/ledger/invoice/v1), or a <system>:<id> reference to an '
-                                    'invoice kept elsewhere. Optional; billed can be true without it.')},
-        'corrects': key('On a correcting entry: the id of the entry it adjusts. Recommended whenever seconds is negative, but not required: time imported from elsewhere may carry corrections with no link.'),
+                                    'invoice kept elsewhere. Set only with billed = true; a billed entry '
+                                    'without it was billed outside any invoice.')},
+        'corrects': key('On a correcting entry: the id of the entry it adjusts. Recommended whenever minutes is negative, but not required: time imported from elsewhere may carry corrections with no link.'),
         'origin': origin(),
     },
-    {'dependencies': {'end': ['start']}},
+    {'dependencies': {'end': ['start'], 'invoice': {'required': ['billed'], 'properties': {'billed': {'const': True}}}}},
 )
 
 person = doc(
@@ -164,7 +168,7 @@ task = doc(
 done_through = doc(
     'done-through', 'Done through',
     ("The date up to which one person's time is finished. One record per person. Every day up to and "
-     'including through is complete, including days with no entries, which count as zero hours. With no '
+     'including through is complete, including days with no entries, which count as no time. With no '
      'record, nothing is stated as finished. Rules a tool or check enforces, beyond this schema: through '
      'only moves forward in normal use; no time entry dated on or before through is added, changed or '
      'removed except a correcting entry (one with corrects) and the billing fields billed and invoice; a '
