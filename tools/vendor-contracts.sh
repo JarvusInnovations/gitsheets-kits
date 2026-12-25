@@ -8,7 +8,7 @@
 #
 # Published versions are immutable: run this only while a version is unreleased.
 set -euo pipefail
-GITSHEETS=${GITSHEETS:-gitsheets}
+SHEETS_CLI=${SHEETS_CLI:-gitsheets}
 here=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -21,7 +21,7 @@ git -c user.name=vendor -c user.email=vendor@example.invalid commit -q --allow-e
 for f in "$work"/json/*.json; do
   GIT_AUTHOR_NAME=vendor GIT_AUTHOR_EMAIL=vendor@example.invalid \
   GIT_COMMITTER_NAME=vendor GIT_COMMITTER_EMAIL=vendor@example.invalid \
-    $GITSHEETS contracts adopt "$f" >/dev/null
+    $SHEETS_CLI contracts adopt "$f" >/dev/null
 done
 git checkout -q HEAD -- .
 src=.gitsheets/contracts/gitsheets.io

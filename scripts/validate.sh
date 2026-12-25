@@ -2,7 +2,7 @@
 # Validate the Timesheet kit with the gitsheets tooling.
 #
 #   scripts/validate.sh
-#   GITSHEETS_AXI="npx -y -p gitsheets-axi@latest gitsheets-axi" scripts/validate.sh
+#   SHEETS_AXI="npx -y -p gitsheets-axi@latest gitsheets-axi" scripts/validate.sh
 #
 # 1. the example's vendored contracts are byte-identical to contracts/
 # 2. every sample record conforms to the contracts its sheet implements
@@ -13,7 +13,7 @@
 # The reference check in step 5 needs gitsheets 2.17 or later; older tooling
 # accepts a time entry for an unknown person and the step reports a SKIP.
 set -uo pipefail
-AXI=${GITSHEETS_AXI:-gitsheets-axi}
+AXI=${SHEETS_AXI:-gitsheets-axi}
 here=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT

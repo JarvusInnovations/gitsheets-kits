@@ -4,7 +4,7 @@
 # contracts, reference-checked, and the rollups are computed by gitsheets
 # itself. Sheet configs and vendored contracts are taken from timesheet/.gitsheets.
 set -euo pipefail
-AXI=${GITSHEETS_AXI:-gitsheets-axi}
+AXI=${SHEETS_AXI:-gitsheets-axi}
 here=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
