@@ -1,6 +1,6 @@
 "$id" = "https://gitsheets.io/timesheet/time-entry/v1"
 "$schema" = "http://json-schema.org/draft-07/schema#"
-description = "One finished block of time one person spent on one day, on one project. The amount of time is whole minutes; start and end are optional detail. Only finished time is recorded: a running timer is not an entry, and an app writes the entry when the timer stops. Fields not defined here are allowed; name your own with an x_ prefix (x_<namespace>_<name>, or a table x_<namespace>) so a later contract version can never collide with them."
+description = "One finished block of time one person spent on one day, on one project. The amount of time is whole minutes; start and end are optional detail. Only finished time is recorded: a running timer is not an entry, and an app writes the entry when the timer stops. Billing state is not part of it: a sheet that tracks it also implements the extension gitsheets.io/timesheet/time-entry-billing/v1, which defines billed and invoice; do not use those two names for anything else. Fields not defined here are allowed; name your own with an x_ prefix (x_<namespace>_<name>, or a table x_<namespace>) so a later contract version can never collide with them."
 required = ["id", "person", "date", "minutes", "project"]
 title = "Time entry"
 type = "object"
@@ -8,18 +8,8 @@ type = "object"
 [dependencies]
 end = ["start"]
 
-[dependencies.invoice]
-required = ["billed"]
-
-[dependencies.invoice.properties.billed]
-const = true
-
 [properties.billable]
 description = "Whether this time may be charged to a client. Absent means not stated (treat as not billable). What it is charged at is a rate (gitsheets.io/timesheet/rate/v1), never part of the entry."
-type = "boolean"
-
-[properties.billed]
-description = "True once this time is billed. With invoice, it was billed on that invoice. Without invoice, it was billed outside any invoice record, for example marked billed by hand in the system it came from. A billed entry should not be edited; change it with a correcting entry instead."
 type = "boolean"
 
 [properties.corrects]
@@ -44,11 +34,6 @@ description = "Stable identifier of this entry, unique in its sheet and never re
 maxLength = 128
 minLength = 1
 pattern = "^[a-z0-9]+(-[a-z0-9]+)*$"
-type = "string"
-
-[properties.invoice]
-description = "The invoice this time was billed on: the id of an invoice record (gitsheets.io/ledger/invoice/v1), or a <system>:<id> reference to an invoice kept elsewhere. Set only with billed = true; a billed entry without it was billed outside any invoice."
-minLength = 1
 type = "string"
 
 [properties.minutes]

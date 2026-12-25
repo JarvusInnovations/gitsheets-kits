@@ -95,7 +95,7 @@ pattern = '^[a-z][a-z0-9+.-]*:[^\s]+$'
 type = "string"
 
 [properties.lines.items.properties.time_entries]
-description = "The time entries this line bills, by id (gitsheets.io/timesheet/time-entry/v1)."
+description = "The time entries this line bills, by id (gitsheets.io/timesheet/time-entry/v1): the lineage a producer records at billing time, when it knows which entries make up the line. Once the invoice is sent, each one carries billed = true and names this invoice (gitsheets.io/timesheet/time-entry-billing/v1). Leave it out when that is not known, as in an import from a system that records only which invoice an entry was billed on: the entries still name the invoice."
 type = "array"
 uniqueItems = true
 
