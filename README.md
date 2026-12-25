@@ -13,13 +13,13 @@ There are two kits:
 
 | Folder | What it holds |
 | --- | --- |
-| `contracts/` | The contracts, one file per kind of record, in the exact form gitsheets stores them. |
+| `contracts/` | The contracts, one file per kind of record, in the exact form gitsheets stores them. `contracts/harvestapp.com/` holds thin contracts for Harvest's own records. |
 | `timesheet/` | An example timesheet repository: settings, sample records, and monthly and yearly totals. |
 | `ledger/` | An example ledger repository holding one invoice drafted from the timesheet. |
-| `mappings/harvest/` | How Harvest data maps into these formats, the scripts that do it, and a back-test. |
+| `mappings/harvest/` | How Harvest data maps into these formats: validating a mirror of Harvest's records, the scripts that map it, and a back-test. |
 | `scripts/validate.sh` | Checks both examples with gitsheets, and shows that bad records are refused. |
 | `tools/` | A reference invoice producer, the accept step, the done-through check, and scripts that rebuild the contracts and examples. |
-| `tests/` | Tests for the done-through check, and a markdown sheet implementing the time-entry contract. |
+| `tests/` | Tests for the done-through check, a markdown sheet implementing the time-entry contract, and the Harvest mirror validator. |
 
 ## The Timesheet format in plain language
 
@@ -246,4 +246,14 @@ To start your own timesheet, copy `timesheet/.gitsheets/` into a new git reposit
 | Rate | `gitsheets.io/timesheet/rate/v1` |
 | Invoice | `gitsheets.io/ledger/invoice/v1` |
 
-Each is stored at `contracts/<name>.toml`. A sheet says it follows a contract with `implements = ['<name>']` in its settings, and every record it saves must then match the contract.
+Each is stored at `contracts/<name>.toml`.
+
+### Vendor contracts
+
+A vendor's own record format is a contract too. Importing from a vendor takes three steps: a sync writes the vendor's records in the vendor's shape, losing nothing (a *mirror*); the mirror is validated against the vendor contracts; and a declared mapping turns those records into the contracts above. Vendor contracts are thin: the fields a mapping reads are typed, and required where the vendor always sends them, and every other field passes through.
+
+| Vendor | Contracts | Validate a mirror |
+| --- | --- | --- |
+| Harvest | `harvestapp.com/harvest/{time-entry,user,client,project,task,invoice,expense,estimate}/v1` | `mappings/harvest/validate-mirror.sh <repo> [--branch <name>]` |
+
+See `mappings/harvest/README.md`. A sheet says it follows a contract with `implements = ['<name>']` in its settings, and every record it saves must then match the contract.

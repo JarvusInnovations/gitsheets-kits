@@ -2,6 +2,45 @@
 
 This folder maps a [Harvest](https://help.getharvest.com/api-v2/) account's data into the Timesheet, Rate and ledger Invoice contracts.
 
+## Mirror, validate, map
+
+Harvest's own record format is itself a contract. The work happens in three steps:
+
+1. **Mirror.** A sync writes Harvest's records in Harvest's shape, losing nothing, into a gitsheets repository (the *mirror*): one sheet per kind of record.
+2. **Validate.** `validate-mirror.sh` checks every record against the Harvest vendor contracts in `contracts/harvestapp.com/harvest/`.
+3. **Map.** A declared mapping turns the vendor records into the vendor-neutral Timesheet and ledger records (below).
+
+The vendor contracts are thin. The fields a mapping reads are typed, and required where Harvest always sends them; every other field passes through. Their descriptions record what the fields mean, for example:
+
+- On a time entry, `hours` is the raw tracked time and is what a mapping reads. `rounded_hours` is not a stored fact: Harvest computes it on every read from the account's current rounding setting, so it changes after the fact, even on locked and invoiced entries. `is_running = true` means a timer is still open and `hours` is still growing.
+- On an invoice, the line items' `quantity`, `unit_price` and `amount` are frozen when the invoice is made. They are the authoritative billed amounts.
+- Rules across fields: a time entry or expense with an `invoice_id` is billed (the reverse does not hold: Harvest lets time be marked billed by hand), and a running entry has `timer_started_at`.
+
+| Sheet | Contract |
+| --- | --- |
+| `time-entries` | `harvestapp.com/harvest/time-entry/v1` |
+| `users` | `harvestapp.com/harvest/user/v1` |
+| `clients` | `harvestapp.com/harvest/client/v1` |
+| `projects` | `harvestapp.com/harvest/project/v1` |
+| `tasks` | `harvestapp.com/harvest/task/v1` |
+| `invoices` | `harvestapp.com/harvest/invoice/v1` |
+| `expenses` | `harvestapp.com/harvest/expense/v1` |
+| `estimates` | `harvestapp.com/harvest/estimate/v1` |
+
+```console
+$ mappings/harvest/validate-mirror.sh <mirror-repo> [--branch <name>]
+time-entries: 3 records, 3 valid, 0 invalid
+...
+invoices: 1 records, 0 valid, 1 invalid
+  line_items[].quantity: type number 1
+```
+
+It reads the repository or branch and never writes to it. It prints counts only, never record contents: per sheet the records checked, valid and invalid, and for invalid records each failing field and rule with the number of records. A sheet the mirror lacks is reported as `absent`. It exits 1 when any record fails. `tests/test_harvest_mirror.sh` runs it on the fixture.
+
+The contracts are authored in `tools/build-harvest-contracts.py` and rendered by `tools/vendor-contracts.sh`.
+
+## The mapping scripts
+
 - `harvest_to_timesheet.py` reads an export and writes one JSON Lines file per sheet, plus `report.json` with counts.
 - `load.sh` writes those records through gitsheets into a timesheet repository (`<out-dir>/repo`) and a ledger repository (`<out-dir>/ledger`). Every record is checked against the contracts and the references, and the totals are computed.
 - `compare.sh` checks the result against the export: entries and hours, year by year.
@@ -31,7 +70,7 @@ Every record whose `origin` is already in the repository keeps the id it has the
 
 ## The export it reads
 
-One TOML file per Harvest API object, with nested objects flattened to top-level fields (`project: {id, name}` becomes `project_id`, `project_name`; `user_assignment: {hourly_rate}` becomes `user_assignment_hourly_rate`):
+One TOML file per Harvest API object, with nested objects flattened to top-level fields (`project: {id, name}` becomes `project_id`, `project_name`; `user_assignment: {hourly_rate}` becomes `user_assignment_hourly_rate`) and fields the API returned as null left out. This is the mirror's layout; the mapping reads the files directly, and a mirror also carries its sheet configs in `.gitsheets/` (see `tests/fixture/.gitsheets/`):
 
 ```text
 users/<slug>.toml
@@ -40,6 +79,7 @@ projects/<client_id>/<id>.toml
 tasks/<id>.toml
 time-entries/<user_slug>/<YYYY>/<MM>/<DD>/<id>.toml
 invoices/<YYYY>/<id>.toml          (line_items inside; the PDF at invoices/<YYYY>/<id>/invoice.pdf)
+expenses/<YYYY>/<MM>/<id>.toml, estimates/<YYYY>/<id>.toml   (validated, not mapped yet)
 project-task-assignments/, project-user-assignments/   (not read)
 ```
 
