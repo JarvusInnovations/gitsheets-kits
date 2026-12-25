@@ -1,11 +1,11 @@
-billable_seconds = 26100
-configTree = "af39be54ff845fca13a14b3647382dcf50c65b08"
+billable_minutes = 435
+configTree = "17a3b0ea5b2f292b762e2ca833d571b6d29073cf"
 date = 2027-01-01
 entries = 4
+minutes = 435
 person = "ana"
-seconds = 26100
-sourceTree = "386fbf9b6bca0185d2d105d782db61c4a07c5a45"
+sourceTree = "cf37fbfc28492ce7c4ffc17cd046081074ff360c"
 
-[seconds_by_project]
-acme-support = 3600
-acme-website-rebuild = 22500
+[minutes_by_project]
+acme-support = 60
+acme-website-rebuild = 375

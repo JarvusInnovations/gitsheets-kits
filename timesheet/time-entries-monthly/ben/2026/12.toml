@@ -1,10 +1,10 @@
-billable_seconds = 5400
-configTree = "af39be54ff845fca13a14b3647382dcf50c65b08"
+billable_minutes = 90
+configTree = "17a3b0ea5b2f292b762e2ca833d571b6d29073cf"
 date = 2026-12-01
 entries = 1
+minutes = 90
 person = "ben"
-seconds = 5400
-sourceTree = "08dcb7581225cb15138bfbe77c3d7421a550eb36"
+sourceTree = "48e03fc7602235ccad033cdf34dee33dbcfef346"
 
-[seconds_by_project]
-acme-support = 5400
+[minutes_by_project]
+acme-support = 90
