@@ -10,7 +10,11 @@ the Done-through contract states but JSON Schema cannot:
    a change to only `billed` and `invoice` (accepting or voiding an invoice)
    is allowed;
 2. an entry may not move from after the date to on or before it;
-3. a done-through date does not move back.
+3. a done-through date does not move back;
+4. a billed entry (billed = true before the change, from the billing
+   extension gitsheets.io/timesheet/time-entry-billing/v1) is not changed or
+   removed, whatever its date, except its billing fields (voiding the
+   invoice). Fix one with a correcting entry.
 
 The date that applies is the one before the change: moving the date forward
 and adding that week's entries in one change is the normal way to submit.
@@ -100,12 +104,18 @@ def check(repo, rev_from='HEAD', rev_to=None):
                                 f'{th_before[new["person"]]} (add a correcting entry instead)')
             continue
         if new is None:
-            if finished(old):
+            if old.get('billed') is True:
+                problems.append(f'{i}: removed after it was billed')
+            elif finished(old):
                 problems.append(f'{i}: removed from {old["date"]}, on or before {old["person"]}\'s done-through '
                                 f'{th_before[old["person"]]}')
             continue
         changed = {k for k in set(old) | set(new) if old.get(k) != new.get(k)}
         if changed <= BILLING_FIELDS:
+            continue
+        if old.get('billed') is True:
+            problems.append(f'{i}: changed ({", ".join(sorted(changed))}) after it was billed '
+                            '(add a correcting entry instead)')
             continue
         if finished(old) or finished(new):
             who = new['person'] if finished(new) else old['person']

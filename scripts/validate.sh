@@ -12,7 +12,8 @@
 #    the sample time entries and rates
 # 6. records that break the rules are refused, with the error shown
 # 7. records that look odd but are allowed are accepted
-# 8. tools/check_done_through.py and its tests
+# 8. tools/check_done_through.py and its tests; tools/check_billing.py on the
+#    examples, and its tests
 # 9. the Harvest vendor contracts accept the Harvest fixture, and the mirror
 #    validator tallies broken records (tests/test_harvest_mirror.sh)
 #
@@ -101,7 +102,7 @@ refuse $T "time entry of zero minutes" time-entries \
   '{"id":"bad-6","person":"ana","date":"2027-01-08","project":"acme-support","minutes":0}' || fail=1
 refuse $T "time entry without a project" time-entries \
   '{"id":"bad-7","person":"ana","date":"2027-01-08","minutes":60}' || fail=1
-refuse $T "invoice named on an entry not marked billed" time-entries \
+refuse $T "invoice named on an entry not marked billed (billing extension)" time-entries \
   '{"id":"bad-8","person":"ana","date":"2027-01-08","project":"acme-support","minutes":60,"invoice":"2027-001"}' || fail=1
 refuse $T "seconds in place of minutes" time-entries \
   '{"id":"bad-9","person":"ana","date":"2027-01-08","project":"acme-support","seconds":3600}' || fail=1
@@ -149,6 +150,11 @@ accept $L "a draft with a discount line and no number or dates" invoices \
 echo "== 8. finished time stays finished"
 "$here/tests/test_check_done_through.sh" | tail -1 | grep -q 'all tests passed' \
   && echo "check_done_through.py: its tests pass" || { echo "FAIL: check_done_through tests"; fail=1; }
+
+python3 -I "$here/tools/check_billing.py" "$here/timesheet" "$here/ledger" | tail -1 | grep -qx 'billing: ok' \
+  && echo "check_billing.py: the examples' invoices and billed time agree" || { echo "FAIL: check_billing on the examples"; fail=1; }
+"$here/tests/test_check_billing.sh" | tail -1 | grep -q 'all tests passed' \
+  && echo "check_billing.py: its tests pass" || { echo "FAIL: check_billing tests"; fail=1; }
 
 echo "== 9. the Harvest vendor contracts"
 "$here/tests/test_harvest_mirror.sh" | tail -1 | grep -q 'all tests passed' \
