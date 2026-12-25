@@ -1,15 +1,49 @@
 "$id" = "https://gitsheets.io/ledger/invoice/v1"
 "$schema" = "http://json-schema.org/draft-07/schema#"
-description = "A bill to a customer. The ledger owns invoice records; any producer (a timesheet tool, an invoice generator, a person) submits one as a draft, and it becomes sent when it is issued. A sent invoice is not edited: a correction is a new invoice or a ledger journal. Whether it is paid is derived from the ledger transactions that settle it, never stored. The rendered document the customer received is a gitsheets attachment on the record named invoice.pdf. Fields not defined here are allowed; name your own with an x_ prefix (x_<namespace>_<name>, or a table x_<namespace>) so a later contract version can never collide with them."
+description = "A bill to a customer. The ledger owns invoice records; any producer (a timesheet tool, an invoice generator, a person) submits one as a draft, and it becomes sent when it is issued. A sent invoice is not edited: a correction is a new invoice, a credit note (kind = credit) or a ledger journal. Whether it is paid is derived from the ledger transactions that settle it, never stored. The rendered document the customer received is a gitsheets attachment on the record named invoice.pdf. Fields not defined here are allowed; name your own with an x_ prefix (x_<namespace>_<name>, or a table x_<namespace>) so a later contract version can never collide with them."
 required = ["id", "customer", "status", "currency", "lines", "subtotal", "tax", "total"]
 title = "Invoice"
 type = "object"
+
+[[allOf]]
+description = "A credit note totals zero or less; an invoice zero or more."
+
+[allOf.else.properties.tax]
+minimum = 0
+
+[allOf.else.properties.total]
+minimum = 0
+
+[allOf.if]
+required = ["kind"]
+
+[allOf.if.properties.kind]
+const = "credit"
+
+[allOf.then.properties.tax]
+maximum = 0
+
+[allOf.then.properties.total]
+maximum = 0
+
+[dependencies.credits]
+required = ["kind"]
+
+[dependencies.credits.properties.kind]
+const = "credit"
 
 [else]
 required = ["number", "issued_on", "due_on"]
 
 [if.properties.status]
 const = "draft"
+
+[properties.credits]
+description = "On a credit note: the id of the invoice it offsets, when it offsets one. Optional: a credit can stand alone, for example a refund of prepaid funds."
+maxLength = 128
+minLength = 1
+pattern = "^[a-z0-9]+(-[a-z0-9]+)*$"
+type = "string"
 
 [properties.currency]
 description = "ISO 4217 currency code in capitals (USD, EUR). Every amount on the record is in this currency."
@@ -38,6 +72,11 @@ type = "string"
 [properties.issued_on]
 description = "The invoice date, YYYY-MM-DD. Required once sent."
 format = "date"
+type = "string"
+
+[properties.kind]
+description = "invoice (the default when absent): the customer owes total, which is zero or more. credit: a credit note, a document issued to the customer that gives money back or reduces what they owe; its total is zero or less, and its lines carry the negative amounts as issued. It is settled in the ledger like an invoice, by a refund or by applying it to another invoice."
+enum = ["invoice", "credit"]
 type = "string"
 
 [properties.lines]
@@ -163,11 +202,9 @@ description = "The sum of the line amounts. Integer minor units of the currency 
 type = "integer"
 
 [properties.tax]
-description = "Total tax charged; 0 when none. Integer minor units of the currency (cents for USD: 1250 is 12.50)."
-minimum = 0
+description = "Total tax charged; 0 when none. Zero or less on a credit note. Integer minor units of the currency (cents for USD: 1250 is 12.50)."
 type = "integer"
 
 [properties.total]
-description = "What the customer owes: subtotal plus tax. Never negative: money owed back to a customer is a credit, recorded in the ledger, not an invoice. Integer minor units of the currency (cents for USD: 1250 is 12.50)."
-minimum = 0
+description = "What the customer owes: subtotal plus tax. Zero or more on an invoice; zero or less on a credit note (kind = credit). Integer minor units of the currency (cents for USD: 1250 is 12.50)."
 type = "integer"
