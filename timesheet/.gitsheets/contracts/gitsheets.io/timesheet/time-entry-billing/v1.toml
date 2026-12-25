@@ -1,0 +1,20 @@
+"$id" = "https://gitsheets.io/timesheet/time-entry-billing/v1"
+"$schema" = "http://json-schema.org/draft-07/schema#"
+description = "Optional extension to gitsheets.io/timesheet/time-entry/v1: whether an entry has been billed, and on which invoice. A sheet adopts it beside the core contract (implements = [time-entry/v1, time-entry-billing/v1]) and every record must then satisfy both. The core contract says what the time was; this says what billing did with it. It is the pattern for other workflows that layer their own state onto time entries, such as approval or payroll export: a small contract of its own, adopted by the sheets that want it. Rules a tool enforces, beyond this schema: an entry listed in a sent invoice line's time_entries carries billed = true and names that invoice; no entry is listed on two invoices; a billed entry is not edited, and is changed only by a correcting entry."
+title = "Time entry billing"
+type = "object"
+
+[dependencies.invoice]
+required = ["billed"]
+
+[dependencies.invoice.properties.billed]
+const = true
+
+[properties.billed]
+description = "True once this time is billed. With invoice, it was billed on that invoice. Without invoice, it was billed outside any invoice record, for example marked billed by hand in the system it came from. A billed entry should not be edited; change it with a correcting entry instead."
+type = "boolean"
+
+[properties.invoice]
+description = "The invoice this time was billed on: the id of an invoice record (gitsheets.io/ledger/invoice/v1), or a <system>:<id> reference to an invoice kept elsewhere. Set only with billed = true; a billed entry without it was billed outside any invoice."
+minLength = 1
+type = "string"

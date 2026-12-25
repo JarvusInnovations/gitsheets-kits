@@ -16,10 +16,10 @@ There are two kits:
 | `contracts/` | The contracts, one file per kind of record, in the exact form gitsheets stores them. `contracts/harvestapp.com/` holds thin contracts for Harvest's own records. |
 | `timesheet/` | An example timesheet repository: settings, sample records, and monthly and yearly totals. |
 | `ledger/` | An example ledger repository holding one invoice drafted from the timesheet. |
-| `mappings/harvest/` | How Harvest data maps into these formats: validating a mirror of Harvest's records, the scripts that map it, and a back-test. |
+| `mappings/harvest/` | How Harvest data maps into these formats: keeping a mirror of Harvest's records up to date, validating it, the scripts that map it, and a back-test. |
 | `scripts/validate.sh` | Checks both examples with gitsheets, and shows that bad records are refused. |
-| `tools/` | A reference invoice producer, the accept step, the done-through check, and scripts that rebuild the contracts and examples. |
-| `tests/` | Tests for the done-through check, a markdown sheet implementing the time-entry contract, and the Harvest mirror validator. |
+| `tools/` | A reference invoice producer, the accept step, the done-through and billing checks, and scripts that rebuild the contracts and examples. |
+| `tests/` | Tests for the done-through and billing checks, a markdown sheet implementing the time-entry contract, and the Harvest mirror validator. |
 
 ## The Timesheet format in plain language
 
@@ -27,7 +27,7 @@ A timesheet is made of these records. Each record is one small text file.
 
 | Record | What it is | Must have | May have |
 | --- | --- | --- | --- |
-| **Time entry** | One finished block of time one person spent on one day, on one project. | `id`, `person`, `date`, `minutes`, `project` | `task`, `notes`, `billable`, `start`, `end`, `tags`, `billed`, `invoice`, `corrects`, `origin` |
+| **Time entry** | One finished block of time one person spent on one day, on one project. | `id`, `person`, `date`, `minutes`, `project` | `task`, `notes`, `billable`, `start`, `end`, `tags`, `corrects`, `origin`; with the billing extension, `billed` and `invoice` |
 | **Person** | Someone who records time. | `id`, `name` | `email`, `timezone`, `active`, `origin` |
 | **Client** | An organisation the work is for. | `id`, `name` | `active`, `origin` |
 | **Project** | A body of work time is recorded against. | `id`, `name` | `client`, `code`, `billable`, `starts_on`, `ends_on`, `active`, `origin` |
@@ -35,7 +35,7 @@ A timesheet is made of these records. Each record is one small text file.
 | **Done through** (optional) | The date up to which one person's time is finished. | `person`, `through` | `updated_at`, `origin` |
 | **Rate** | What an hour of billable time is charged at. | `id`, `amount`, `currency` | `project`, `task`, `person`, `starts_on`, `ends_on`, `notes`, `origin` |
 
-Here is a time entry. Ana spent three hours on design for the website rebuild on 4 January 2027, and it has been billed on invoice 2027-001:
+Here is a time entry. Ana spent three hours on design for the website rebuild on 4 January 2027, and it has been billed on invoice 2027-001 (the last two fields come from the billing extension, below):
 
 ```toml
 billable = true
@@ -66,7 +66,24 @@ task = "design"
 
 **Billable is a yes or no.** `billable = true` means this time may be charged to a client. What it is charged at lives in Rate records, never on the entry.
 
-**Billed time is not edited.** `billed = true` marks time that has been billed. With `invoice`, it was billed on that invoice. Without `invoice`, it was billed outside any invoice record, for example marked billed by hand in the tracker it came from. `invoice` is only ever set together with `billed = true`. An entry that is billed should not be edited. To fix one, add a new entry with negative `minutes` and `corrects` set to the id of the entry it fixes. Negative minutes are only for corrections like this. `corrects` is recommended but not required, because time imported from elsewhere may carry corrections with no link.
+**Corrections are new entries.** To fix time that should not be edited any more (finished, or billed), add a new entry with negative `minutes` and `corrects` set to the id of the entry it fixes. Negative minutes are only for corrections like this. `corrects` is recommended but not required, because time imported from elsewhere may carry corrections with no link.
+
+**Billing is an extension, not part of the entry.** The time-entry contract says who worked, when, how long, on what. Whether the time has been billed is a fact about billing, so it lives in a separate, optional contract, `gitsheets.io/timesheet/time-entry-billing/v1`, that a sheet adopts beside the core one:
+
+```toml
+# timesheet/.gitsheets/time-entries.toml
+[gitsheet]
+implements = ['gitsheets.io/timesheet/time-entry/v1', 'gitsheets.io/timesheet/time-entry-billing/v1']
+```
+
+gitsheets checks every record against both contracts. The extension adds two fields:
+
+- `billed = true` marks time that has been billed. With `invoice`, it was billed on that invoice. Without `invoice`, it was billed outside any invoice record, for example marked billed by hand in the tracker it came from.
+- `invoice` is the id of a ledger invoice record, or a `<system>:<id>` reference to an invoice kept elsewhere. It is only ever set together with `billed = true`.
+
+A billed entry is not edited; fix it with a correcting entry. A sheet that does not track billing leaves the extension out, and the names `billed` and `invoice` stay reserved for it.
+
+This is the pattern for any workflow that layers its own state onto time entries, such as approval or payroll export: a small contract of its own, adopted by the sheets that want it, so the core stays the same for everyone.
 
 **Identity.** Every record has an `id` that never changes and is never reused. People, clients, projects and tasks use short readable ids (`ana`, `acme-website-rebuild`). Time entries use a generated id, normally a lowercase [ULID](https://github.com/ulid/spec). Time entries name their person, project and task by those ids, and gitsheets refuses an entry that names a record that does not exist.
 
@@ -92,8 +109,9 @@ updated_at = "2027-01-06T09:10:00-05:00"
 **Rules a tool enforces.** JSON Schema checks one record at a time, so these are checked by `tools/check_done_through.py`, between two commits or against the working tree. Run it in CI:
 
 1. `through` only moves forward.
-2. No time entry dated on or before a person's `through` is added, changed or removed. The exceptions are a correcting entry (one with `corrects`), and the billing fields `billed` and `invoice`, which accepting an invoice sets.
+2. No time entry dated on or before a person's `through` is added, changed or removed. The exceptions are a correcting entry (one with `corrects`), and the billing extension's fields `billed` and `invoice`, which accepting an invoice sets.
 3. A period is complete for a person when their `through` is on or after its last day.
+4. A billed entry (`billed = true`) is not changed or removed, whatever its date, except its billing fields.
 
 ```console
 $ python3 -I tools/check_done_through.py <repo> --from origin/main     # working tree against main
@@ -157,7 +175,7 @@ A private work log belongs in your own field, never in `notes`, which may be sho
 
 ### Adding your own workflow
 
-The contract has no approval step, because every organisation reviews time differently. Add yours beside the entries, without touching the contract. The example has a `week-approvals` sheet with one record per person per week:
+The contract has no approval step, because every organisation reviews time differently. Add yours beside the entries, without touching the contract. A workflow that many organisations share can be published as an extension contract, the way billing is (above). The example has a `week-approvals` sheet with one record per person per week:
 
 ```toml
 # week-approvals/ana/2027/01.toml
@@ -194,18 +212,28 @@ An **Invoice** is owned by a ledger, the one place that keeps every invoice and 
 | `sent_on`, `period`, `project`, `notes`, `origin` | no | When it was sent; the days it covers (`start`, `end`); the project; text for the customer; where it came from. |
 | `currency` | yes | `USD`, `EUR`, and so on. Every amount on the invoice is in it. |
 | `lines` | yes | At least one line: `description` and `amount`, with `quantity`, `unit`, `unit_amount`, `period`, `project`, `time_entries` (the ids it bills) and `refs` (other things it bills) when they apply. |
-| `subtotal`, `tax`, `total` | yes | Whole cents. `total` is subtotal plus tax and is never negative. |
+| `subtotal`, `tax`, `total` | yes | Whole cents. `total` is subtotal plus tax: zero or more on an invoice, zero or less on a credit note. |
+| `kind`, `credits` | no | `invoice` (the default) or `credit`, for a credit note; on a credit note, the id of the invoice it offsets, when it offsets one. |
 
-- **Money is whole cents.** A line's `amount` is normally quantity times `unit_amount`, rounded half up. A line may be negative, for a discount or a prepayment drawn down. Money owed back to a customer is a credit in the ledger, not an invoice.
+- **Money is whole cents.** A line's `amount` is normally quantity times `unit_amount`, rounded half up. A line may be negative, for a discount or a prepayment drawn down.
+- **A credit note is an invoice record with `kind = "credit"`.** It is the document a customer receives when money goes back to them or what they owe goes down: its lines carry the negative amounts as issued, and its total is zero or less. `credits` names the invoice it offsets when there is one; a credit can also stand alone, such as a refund of unused prepaid funds. It is settled in the ledger like any invoice, by a refund or by applying it to another invoice. One field marks it, rather than a sign alone, so a zero-total document is never ambiguous and a negative total is never an error passed off as a credit.
 - **"Paid" is not a status.** It is worked out from the ledger transactions that settle the invoice.
 - **The PDF the customer received** is attached to the record as `invoice.pdf`, for example `invoices/acme/2027-001/invoice.pdf`.
 - **Lines live inside the invoice record**, not as records of their own. An invoice is written once and then frozen. Its lines have no life outside it, and its totals must agree with them in one place. The PDF belongs to the whole invoice. Time entries are separate records for the opposite reasons: many people write them at once, each is changed on its own, and they are summed across weeks.
 
-**Accepting an invoice.** When the ledger records an invoice as sent, every time entry named in its lines' `time_entries` gets `billed = true` and `invoice = <the invoice's id>`, in one commit. Nothing else in the timesheet changes. A draft changes nothing. Voiding the invoice reverses exactly that. `tools/accept_invoice.py` prints those changed entries for one `gitsheets upsert`:
+- **Which entries a line bills is optional.** A producer that builds lines from time knows which entries make up each line and records them in the line's `time_entries`. An import from a system that records only which invoice an entry was billed on (Harvest is one) leaves `time_entries` out: each entry names its invoice with the billing extension, and nothing ties it to a line. Lines have no ids of their own.
+
+**Accepting an invoice.** When the ledger records an invoice as sent, every time entry named in its lines' `time_entries` gets the billing extension's `billed = true` and `invoice = <the invoice's id>`, in one commit. Nothing else in the timesheet changes. A draft changes nothing. Voiding the invoice reverses exactly that. `tools/accept_invoice.py` prints those changed entries for one `gitsheets upsert`:
 
 ```console
 $ python3 -I tools/accept_invoice.py timesheet/ invoice.json \
     | gitsheets upsert time-entries - --message "accept invoice 2027-001"
+```
+
+**Checking invoices against time.** `tools/check_billing.py` checks the ledger and the timesheet against each other: every entry a line lists exists; on a sent invoice, every listed entry has `billed = true` and names that invoice; no entry is listed on two invoices (void ones count nowhere); and an entry that names a ledger invoice names one that exists. The reverse is not required, because lineage is optional. It prints the billed entries by kind, and each broken rule with its count and the entry ids:
+
+```console
+$ python3 -I tools/check_billing.py timesheet/ ledger/
 ```
 
 **Drafting an invoice from time.** `tools/draft_invoices.py` is a small reference producer. For a period and a customer it takes the billable, unbilled entries and prices each one with its rate. It then groups them into lines by project, project and task, person, entry or one line, and writes draft invoices. A line's quantity is its entries' minutes in hours, rounded half up to 0.01:
@@ -246,6 +274,7 @@ To start your own timesheet, copy `timesheet/.gitsheets/` into a new git reposit
 | Task | `gitsheets.io/timesheet/task/v1` |
 | Done through | `gitsheets.io/timesheet/done-through/v1` |
 | Rate | `gitsheets.io/timesheet/rate/v1` |
+| Time entry billing (extension) | `gitsheets.io/timesheet/time-entry-billing/v1` |
 | Invoice | `gitsheets.io/ledger/invoice/v1` |
 
 Each is stored at `contracts/<name>.toml`.
@@ -257,5 +286,7 @@ A vendor's own record format is a contract too. Importing from a vendor takes th
 | Vendor | Contracts | Validate a mirror |
 | --- | --- | --- |
 | Harvest | `harvestapp.com/harvest/{time-entry,user,client,project,task,invoice,expense,estimate}/v1` | `mappings/harvest/validate-mirror.sh <repo> [--branch <name>]` |
+
+To bring a mirror up to date from the API (GET only, incremental by `updated_since`), see `mappings/harvest/sync.sh`.
 
 See `mappings/harvest/README.md`. A sheet says it follows a contract with `implements = ['<name>']` in its settings, and every record it saves must then match the contract.

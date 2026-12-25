@@ -12,9 +12,12 @@
 #    the sample time entries and rates
 # 6. records that break the rules are refused, with the error shown
 # 7. records that look odd but are allowed are accepted
-# 8. tools/check_done_through.py and its tests
+# 8. tools/check_done_through.py and its tests; tools/check_billing.py on the
+#    examples, and its tests
 # 9. the Harvest vendor contracts accept the Harvest fixture, and the mirror
 #    validator tallies broken records (tests/test_harvest_mirror.sh)
+# 10. the Harvest sync against canned API pages, with no network
+#    (mappings/harvest/tests/test_harvest_sync.sh)
 #
 # The reference check in step 6 needs gitsheets 2.17 or later; older tooling
 # accepts a time entry for an unknown person and the step reports a SKIP.
@@ -101,7 +104,7 @@ refuse $T "time entry of zero minutes" time-entries \
   '{"id":"bad-6","person":"ana","date":"2027-01-08","project":"acme-support","minutes":0}' || fail=1
 refuse $T "time entry without a project" time-entries \
   '{"id":"bad-7","person":"ana","date":"2027-01-08","minutes":60}' || fail=1
-refuse $T "invoice named on an entry not marked billed" time-entries \
+refuse $T "invoice named on an entry not marked billed (billing extension)" time-entries \
   '{"id":"bad-8","person":"ana","date":"2027-01-08","project":"acme-support","minutes":60,"invoice":"2027-001"}' || fail=1
 refuse $T "seconds in place of minutes" time-entries \
   '{"id":"bad-9","person":"ana","date":"2027-01-08","project":"acme-support","seconds":3600}' || fail=1
@@ -117,8 +120,12 @@ refuse $L "sent invoice without a number" invoices \
   '{"id":"bad-inv-1","customer":"acme","status":"sent","issued_on":"2027-02-01","due_on":"2027-03-03","currency":"USD","lines":[{"description":"x","amount":100}],"subtotal":100,"tax":0,"total":100}' || fail=1
 refuse $L "invoice with no lines" invoices \
   '{"id":"bad-inv-2","customer":"acme","status":"draft","currency":"USD","lines":[],"subtotal":0,"tax":0,"total":0}' || fail=1
-refuse $L "invoice with a negative total" invoices \
+refuse $L "invoice with a negative total (not marked a credit note)" invoices \
   '{"id":"bad-inv-3","customer":"acme","status":"draft","currency":"USD","lines":[{"description":"credit","amount":-100}],"subtotal":-100,"tax":0,"total":-100}' || fail=1
+refuse $L "credit note with a positive total" invoices \
+  '{"id":"bad-inv-5","customer":"acme","kind":"credit","status":"draft","currency":"USD","lines":[{"description":"x","amount":100}],"subtotal":100,"tax":0,"total":100}' || fail=1
+refuse $L "credits on an invoice that is not a credit note" invoices \
+  '{"id":"bad-inv-6","customer":"acme","credits":"2027-001","status":"draft","currency":"USD","lines":[{"description":"x","amount":100}],"subtotal":100,"tax":0,"total":100}' || fail=1
 refuse $L "invoice status outside the list" invoices \
   '{"id":"bad-inv-4","customer":"acme","status":"paid","currency":"USD","lines":[{"description":"x","amount":100}],"subtotal":100,"tax":0,"total":100}' || fail=1
 refuse $T "done-through without a date" done-through '{"person":"ana"}' || fail=1
@@ -146,13 +153,27 @@ accept $T "more than a day of minutes in one entry" time-entries \
 accept $L "a draft with a discount line and no number or dates" invoices \
   '{"id":"ok-inv-1","customer":"acme","status":"draft","currency":"USD","lines":[{"description":"Setup","amount":5000},{"description":"Discount","amount":-500}],"subtotal":4500,"tax":0,"total":4500}' || fail=1
 
+accept $L "a credit note: negative line and total, offsetting an invoice" invoices \
+  '{"id":"ok-cr-1","customer":"acme","kind":"credit","credits":"2027-001","status":"sent","number":"CR-1","issued_on":"2027-02-10","due_on":"2027-02-10","currency":"USD","lines":[{"description":"Refund","quantity":-1,"unit_amount":5000,"amount":-5000}],"subtotal":-5000,"tax":0,"total":-5000}' || fail=1
+accept $L "a credit note standing alone (no credits)" invoices \
+  '{"id":"ok-cr-2","customer":"acme","kind":"credit","status":"draft","currency":"USD","lines":[{"description":"Unused prepaid funds returned","amount":-2500}],"subtotal":-2500,"tax":0,"total":-2500}' || fail=1
+
 echo "== 8. finished time stays finished"
 "$here/tests/test_check_done_through.sh" | tail -1 | grep -q 'all tests passed' \
   && echo "check_done_through.py: its tests pass" || { echo "FAIL: check_done_through tests"; fail=1; }
 
+python3 -I "$here/tools/check_billing.py" "$here/timesheet" "$here/ledger" | tail -1 | grep -qx 'billing: ok' \
+  && echo "check_billing.py: the examples' invoices and billed time agree" || { echo "FAIL: check_billing on the examples"; fail=1; }
+"$here/tests/test_check_billing.sh" | tail -1 | grep -q 'all tests passed' \
+  && echo "check_billing.py: its tests pass" || { echo "FAIL: check_billing tests"; fail=1; }
+
 echo "== 9. the Harvest vendor contracts"
 "$here/tests/test_harvest_mirror.sh" | tail -1 | grep -q 'all tests passed' \
   && echo "validate-mirror.sh: its tests pass" || { echo "FAIL: test_harvest_mirror"; fail=1; }
+
+echo "== 10. the Harvest sync, offline"
+"$here/mappings/harvest/tests/test_harvest_sync.sh" | tail -1 | grep -q 'all tests passed' \
+  && echo "sync.sh: its tests pass" || { echo "FAIL: test_harvest_sync"; fail=1; }
 
 if [ "$fail" -eq 0 ]; then echo "== all checks passed"; else echo "== FAILED"; fi
 exit "$fail"

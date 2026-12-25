@@ -54,7 +54,9 @@ time_entry = doc(
     'time-entry', 'Time entry',
     ('One finished block of time one person spent on one day, on one project. The amount of time is '
      'whole minutes; start and end are optional detail. Only finished time is recorded: a running timer '
-     'is not an entry, and an app writes the entry when the timer stops.' + EXT),
+     'is not an entry, and an app writes the entry when the timer stops. Billing state is not part of it: '
+     'a sheet that tracks it also implements the extension gitsheets.io/timesheet/time-entry-billing/v1, '
+     'which defines billed and invoice; do not use those two names for anything else.' + EXT),
     ['id', 'person', 'date', 'minutes', 'project'],
     {
         'id': key('Stable identifier of this entry, unique in its sheet and never reused. Apps generate a '
@@ -89,6 +91,27 @@ time_entry = doc(
         'tags': {'type': 'array', 'uniqueItems': True,
                  'items': {'type': 'string', 'minLength': 1},
                  'description': 'Free-form labels.'},
+        'corrects': key('On a correcting entry: the id of the entry it adjusts. Recommended whenever minutes is negative, but not required: time imported from elsewhere may carry corrections with no link.'),
+        'origin': origin(),
+    },
+    {'dependencies': {'end': ['start']}},
+)
+
+# An optional extension contract: a sheet that keeps billing state on its
+# entries implements it beside time-entry/v1. It is the pattern for any
+# workflow that layers its own state onto core records.
+time_entry_billing = doc(
+    'time-entry-billing', 'Time entry billing',
+    ('Optional extension to gitsheets.io/timesheet/time-entry/v1: whether an entry has been billed, and on '
+     'which invoice. A sheet adopts it beside the core contract (implements = [time-entry/v1, '
+     'time-entry-billing/v1]) and every record must then satisfy both. The core contract says what the '
+     'time was; this says what billing did with it. It is the pattern for other workflows that layer their '
+     'own state onto time entries, such as approval or payroll export: a small contract of its own, '
+     'adopted by the sheets that want it. Rules a tool enforces, beyond this schema: an entry listed in a '
+     'sent invoice line\'s time_entries carries billed = true and names that invoice; no entry is listed on '
+     'two invoices; a billed entry is not edited, and is changed only by a correcting entry.'),
+    [],
+    {
         'billed': {'type': 'boolean',
                    'description': ('True once this time is billed. With invoice, it was billed on that '
                                    'invoice. Without invoice, it was billed outside any invoice record, for '
@@ -99,11 +122,10 @@ time_entry = doc(
                                     '(gitsheets.io/ledger/invoice/v1), or a <system>:<id> reference to an '
                                     'invoice kept elsewhere. Set only with billed = true; a billed entry '
                                     'without it was billed outside any invoice.')},
-        'corrects': key('On a correcting entry: the id of the entry it adjusts. Recommended whenever minutes is negative, but not required: time imported from elsewhere may carry corrections with no link.'),
-        'origin': origin(),
     },
-    {'dependencies': {'end': ['start'], 'invoice': {'required': ['billed'], 'properties': {'billed': {'const': True}}}}},
+    {'dependencies': {'invoice': {'required': ['billed'], 'properties': {'billed': {'const': True}}}}},
 )
+del time_entry_billing['required']
 
 person = doc(
     'person', 'Person',
@@ -171,7 +193,8 @@ done_through = doc(
      'including through is complete, including days with no entries, which count as no time. With no '
      'record, nothing is stated as finished. Rules a tool or check enforces, beyond this schema: through '
      'only moves forward in normal use; no time entry dated on or before through is added, changed or '
-     'removed except a correcting entry (one with corrects) and the billing fields billed and invoice; a '
+     'removed except a correcting entry (one with corrects) and the billing fields billed and invoice '
+     '(gitsheets.io/timesheet/time-entry-billing/v1); a '
      'period is complete for a person when through is on or after its last day.' + EXT),
     ['person', 'through'],
     {
@@ -245,7 +268,12 @@ invoice_line = {
         'period': period('The days this line covers, when they differ from the invoice period.'),
         'project': key('The project this line bills, when there is one.'),
         'time_entries': {'type': 'array', 'uniqueItems': True, 'items': {'type': 'string', 'pattern': KEY},
-                         'description': 'The time entries this line bills, by id (gitsheets.io/timesheet/time-entry/v1).'},
+                         'description': ('The time entries this line bills, by id (gitsheets.io/timesheet/time-entry/v1): the '
+                                         'lineage a producer records at billing time, when it knows which entries make up '
+                                         'the line. Once the invoice is sent, each one carries billed = true and names this '
+                                         'invoice (gitsheets.io/timesheet/time-entry-billing/v1). Leave it out when that is not known, as in an import from a system that '
+                                         'records only which invoice an entry was billed on: the entries still name the '
+                                         'invoice.')},
         'refs': {'type': 'array', 'uniqueItems': True, 'items': {'type': 'string', 'pattern': ORIGIN},
                  'description': 'Other things this line bills, as <system>:<id> references (an expense, a milestone).'},
     },
@@ -255,7 +283,7 @@ invoice = doc(
     'invoice', 'Invoice',
     ('A bill to a customer. The ledger owns invoice records; any producer (a timesheet tool, an invoice '
      'generator, a person) submits one as a draft, and it becomes sent when it is issued. A sent invoice '
-     'is not edited: a correction is a new invoice or a ledger journal. Whether it is paid is derived '
+     'is not edited: a correction is a new invoice, a credit note (kind = credit) or a ledger journal. Whether it is paid is derived '
      'from the ledger transactions that settle it, never stored. The rendered document the customer '
      'received is a gitsheets attachment on the record named invoice.pdf.' + EXT),
     ['id', 'customer', 'status', 'currency', 'lines', 'subtotal', 'tax', 'total'],
@@ -275,14 +303,29 @@ invoice = doc(
         'lines': {'type': 'array', 'minItems': 1, 'items': invoice_line,
                   'description': 'What is charged, in order.'},
         'subtotal': minor('The sum of the line amounts.'),
-        'tax': minor('Total tax charged; 0 when none.', minimum=0),
-        'total': minor('What the customer owes: subtotal plus tax. Never negative: money owed back to a customer is a credit, recorded in the ledger, not an invoice.', minimum=0),
+        'kind': {'type': 'string', 'enum': ['invoice', 'credit'],
+                 'description': ('invoice (the default when absent): the customer owes total, which is zero or '
+                                 'more. credit: a credit note, a document issued to the customer that gives money '
+                                 'back or reduces what they owe; its total is zero or less, and its lines carry '
+                                 'the negative amounts as issued. It is settled in the ledger like an invoice, '
+                                 'by a refund or by applying it to another invoice.')},
+        'credits': key('On a credit note: the id of the invoice it offsets, when it offsets one. Optional: a '
+                       'credit can stand alone, for example a refund of prepaid funds.'),
+        'tax': minor('Total tax charged; 0 when none. Zero or less on a credit note.'),
+        'total': minor('What the customer owes: subtotal plus tax. Zero or more on an invoice; zero or less on a credit note (kind = credit).'),
         'notes': {'type': 'string', 'description': 'Text printed on the invoice for the customer.'},
         'origin': origin(),
     },
     {
         'if': {'properties': {'status': {'const': 'draft'}}},
         'else': {'required': ['number', 'issued_on', 'due_on']},
+        'allOf': [{
+            'description': 'A credit note totals zero or less; an invoice zero or more.',
+            'if': {'required': ['kind'], 'properties': {'kind': {'const': 'credit'}}},
+            'then': {'properties': {'total': {'maximum': 0}, 'tax': {'maximum': 0}}},
+            'else': {'properties': {'total': {'minimum': 0}, 'tax': {'minimum': 0}}},
+        }],
+        'dependencies': {'credits': {'required': ['kind'], 'properties': {'kind': {'const': 'credit'}}}},
     },
     host=LEDGER,
 )
@@ -290,7 +333,8 @@ invoice = doc(
 out = sys.argv[1]
 os.makedirs(out, exist_ok=True)
 for n, d in [('time-entry', time_entry), ('person', person), ('client', client), ('project', project),
-             ('task', task), ('done-through', done_through), ('rate', rate), ('invoice', invoice)]:
+             ('task', task), ('done-through', done_through), ('rate', rate), ('invoice', invoice),
+             ('time-entry-billing', time_entry_billing)]:
     with open(os.path.join(out, f'{n}.v1.json'), 'w') as fh:
         json.dump(d, fh, indent=2, sort_keys=True)
         fh.write('\n')

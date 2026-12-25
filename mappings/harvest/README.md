@@ -39,6 +39,25 @@ It reads the repository or branch and never writes to it. It prints counts only,
 
 The contracts are authored in `tools/build-harvest-contracts.py` and rendered by `tools/vendor-contracts.sh`.
 
+## Keeping a mirror up to date
+
+`sync.sh` brings an existing mirror branch up to date from the Harvest API v2. It needs `curl`, `jq`, `git` and `gitsheets-axi`, and the credentials in the environment: `HARVEST_ACCESS_TOKEN` and `HARVEST_ACCOUNT_ID`. They are handed to curl on a pipe, never on a command line, and are never printed or written to disk.
+
+```console
+$ mappings/harvest/sync.sh <mirror-repo> --branch <name> [--since <time>] [--margin <seconds>] [--dry-run]
+$ mappings/harvest/sync.sh <mirror-repo> --branch <name> --reconcile <sheet> [--from <date> --to <date>]
+```
+
+- **GET requests only.** It lists `/v2/users`, `/v2/clients`, `/v2/projects`, `/v2/tasks`, `/v2/time_entries`, `/v2/invoices`, `/v2/expenses` and `/v2/estimates` with `updated_since`, follows `links.next` through every page (it refuses a link to another host), pauses `HARVEST_PAUSE` seconds (default 0.3) after each request, and checks it got the `total_entries` the first page announced. Any status but 200 stops the run, naming the resource and status. Every list is fetched before anything is written, so a failed run writes nothing.
+- **Watermark.** The mirror's `export-runs` sheet holds one record per run: `run_id`, `started_at`, `finished_at`, `mode` (`full` or `since`), `updated_since` when one was used, and `fetched` and `api_total_entries` per API resource and `changed` per sheet. The next run asks for records updated since the latest run's `started_at`, less a safety margin (`--margin`, default 300 seconds), so a record that changed while a run was fetching is fetched again. `--since` overrides it. With no run record and no `--since`, the first run fetches everything.
+- **Same shape as the mirror.** Records are reshaped as the mirror stores them: nested objects flattened to `parent_child` keys, arrays kept as arrays of flattened objects, nulls dropped. Users keep the slug the mirror gave them; a new user gets first-last, with `-<id>` when that is taken; time entries carry `user_slug`.
+- **Loading.** Each sheet is one `gitsheets-axi upsert --branch <name>` by vendor id: one commit, or none when nothing changed. A record whose path moved (an edited `spent_date`) has its old file removed in a second commit for that sheet. Then `validate-mirror.sh` checks the branch; if it no longer validates, the run exits 1 and writes no run record, so the next run fetches the same window again. Otherwise the run record is committed. A run that changed nothing commits only its run record, which is the watermark.
+- **Deletions are never guessed.** Harvest's list endpoints do not report deleted records, so a sync never deletes. `--reconcile <sheet>` lists every id Harvest returns for the sheet, in a window for the dated sheets (time entries and expenses by `spent_date`, invoices and estimates by `issue_date`, with `--from` and `--to`), and reports the mirror's records in the same window that Harvest no longer returns. It writes nothing and exits 1 when it finds any.
+- **`--dry-run`** fetches (GET only) and prints per sheet how many records were fetched and how many an upsert would change or move. It writes nothing.
+- **Testing without the network.** `HARVEST_SYNC_STUB=<dir>` answers each request from `<dir>/<resource>/page-<n>.json`, or with the status in `page-<n>.status`. `tests/test_harvest_sync.sh` builds those pages from the fixture and proves pagination, flattening, idempotence, the watermark, an in-place update, a move, dry run, failure on a bad status and reconcile.
+
+The mirror needs an `export-runs` sheet config; `tests/fixture/.gitsheets/export-runs.toml` is one.
+
 ## The mapping scripts
 
 - `harvest_to_timesheet.py` validates a mirror with `validate-mirror.sh`, then reads it at one branch (default `HEAD`) from git objects, never the working tree, and writes one JSON Lines file per sheet, plus `report.json` with counts. A mirror that does not validate is refused: it exits non-zero and writes nothing.
@@ -81,6 +100,7 @@ time-entries/<user_slug>/<YYYY>/<MM>/<DD>/<id>.toml
 invoices/<YYYY>/<id>.toml          (line_items inside; the PDF at invoices/<YYYY>/<id>/invoice.pdf)
 expenses/<YYYY>/<MM>/<id>.toml, estimates/<YYYY>/<id>.toml   (validated, not mapped yet)
 project-task-assignments/, project-user-assignments/   (not read)
+export-runs/<run_id>.toml   (one per export or sync run: the watermark sync.sh reads; not read by the mapping)
 ```
 
 ## Keys
@@ -110,8 +130,8 @@ The `origin` path is Harvest's own API resource name, so `harvest:time_entries/1
 | `project_id`, `task_id` | `project`, `task` | The project and task keys |
 | `notes` | `notes` | Unchanged, byte for byte; left out when empty |
 | `billable` | `billable` | Unchanged |
-| `is_billed` | `billed` | Unchanged. Billed with no `invoice_id` (marked billed by hand) maps to `billed = true` with no `invoice`, which the contract defines as billed outside any invoice record. |
-| `invoice_id` | `invoice` | The ledger invoice's id; for an invoice that is not mapped (a credit), `harvest:invoices/<id>` |
+| `is_billed` | `billed` | Unchanged, on every entry, `true` or `false`. A field of the billing extension (`gitsheets.io/timesheet/time-entry-billing/v1`), which the imported timesheet's `time-entries` sheet adopts beside the core contract. Billed with no `invoice_id` (marked billed by hand) maps to `billed = true` with no `invoice`, which the extension defines as billed outside any invoice record. |
+| `invoice_id` | `invoice` | Billing extension. The ledger invoice's id; for an invoice that is not mapped (one with no lines), `harvest:invoices/<id>` |
 | `approval_status` | `x_harvest.approval_status` | Kept as an extension: approval is not in the contract |
 | `is_locked`, `locked_reason` | `x_harvest.is_locked`, `x_harvest.locked_reason` | Kept as an extension |
 | `started_time`, `ended_time` | `x_harvest.started_time`, `x_harvest.ended_time` | Wall-clock times with no date or zone, so they cannot become `start` and `end` |
@@ -191,11 +211,12 @@ The rates on Harvest's assignment and user records are not used: they hold only 
 | `discount_amount` | a negative line, "Discount" | So that subtotal plus tax is the total |
 | `tax_amount` + `tax2_amount` | `tax` | Cents |
 | `amount` | `total` | Cents; `subtotal` is the sum of the lines |
+| `amount` < 0 | `kind = "credit"` | Harvest has no credit-note type: an invoice with a negative total is one. Its lines keep their negative frozen amounts. Harvest records no invoice a credit offsets (its `retainer_id` names a retainer, not an invoice), so `credits` is never set. |
 | `state` | `status`; `x_harvest.state` | `draft` stays `draft`; `open`, `paid` and `closed` were issued, so they are `sent`. Paid is derived in the ledger, so `paid_date` goes to `x_harvest.paid_on`. |
 | `subject`, `purchase_order`, `payment_term`, `retainer_id`, `estimate_id`, timestamps | `x_harvest.*` | |
 | the PDF | attachment `invoice.pdf` | With `load.sh --pdfs <mirror-repo>` |
 
-**Time entries on lines.** Harvest records which invoice billed an entry, not which line. The mapping puts an entry on a line when its project has exactly one Service line. When a project has several, it groups the entries by task, by person, or by both, and uses the first grouping whose raw hours, or minutes, equal the lines' quantities one to one. `rounded_hours` is not used, so a line billed at rounded hours cannot be matched this way. Entries it cannot place this way are listed in `x_harvest.unattributed_time_entries`.
+**Time entries and lines.** Harvest records which invoice billed an entry (`invoice_id`), never which line. So the mapping says exactly that: each time entry names its invoice (billing extension), and each invoice carries its frozen lines, and nothing ties an entry to a line. Lines never get `time_entries` from this mapping. That field stays in the Invoice contract for a producer that knows, at billing time, which entries each line bills.
 
 ## What does not map cleanly
 
@@ -209,8 +230,7 @@ The rates on Harvest's assignment and user records are not used: they hold only 
 | `billed_without_invoice` | Billed by hand in Harvest: `billed = true` and no `invoice` |
 | `locked_for_other_reasons` | Locked in Harvest by an archived project or a closed period, not by approval or billing; kept in `x_harvest.is_locked` |
 | `billable_entry_without_rate_snapshot` | Billable entries Harvest stamped no rate on; they get no Rate |
-| `invoice_negative_total_not_mapped` | Credit notes. A negative invoice is a ledger credit, not an Invoice. |
+| `invoice_credit_notes_mapped` | Harvest invoices with a negative total, mapped as credit notes (`kind = "credit"`) |
 | `line_unit_price_not_whole_cents` | Lines whose unit price has fractions of a cent; `unit_amount` is rounded, `amount` stays exact |
-| `invoice_entries_not_attributable_to_a_line` | Billed entries that could not be placed on one line |
 | `*_key_collisions`, `key_shortened_from_long_name` | Keys that got a suffix, or were shortened |
 | `entry_task_missing`, `project_client_missing`, `entry_client_differs_from_project_client` | References the mirror cannot resolve |

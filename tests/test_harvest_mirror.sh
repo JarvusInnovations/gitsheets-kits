@@ -52,7 +52,7 @@ for line in 'hours: type number 1' 'approval_status: enum 1' 'is_billed: const 1
             'created_at: format date-time 1' 'task_id: required 1' 'currency: pattern 1' 'line_items[].quantity: type number 1'; do
   check "tally '$line'" "grep -qxF '  $line' <<<\"\$out\""
 done
-check "two bad lines on one invoice count once" "grep -qx 'invoices: 1 records, 0 valid, 1 invalid' <<<\"\$out\""
+check "two bad lines on one invoice count once" "grep -qx 'invoices: 2 records, 1 valid, 1 invalid' <<<\"\$out\""
 check "no record keys or values in the report" "! grep -qE 'ana-lima|ben-okafor|5001|9001|maybe|yesterday|usd|2\\.5' <<<\"\$out\""
 
 echo "== 3. one failing record, and an absent sheet"

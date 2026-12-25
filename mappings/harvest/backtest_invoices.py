@@ -25,6 +25,9 @@ and prints counts and shares only: no names, no amounts.
    - hours differ: billed minutes and invoiced hours disagree
    - not from time: no time entry names the invoice (fixed fees, retainers,
      expenses, products)
+   - credit note: kind = credit; counted, never drafted from time
+
+   The fidelity check compares credit notes like any invoice, and counts them.
 
    --all classifies every invoice once. --month takes the invoices that bill a
    billable entry dated in the month or whose period overlaps it, and also
@@ -75,8 +78,7 @@ def fidelity(invoices, mirror):
     c['mapped_invoices'] = len(mapped)
     for org, v in vendor.items():
         if org not in mapped:
-            c['not_mapped:' + ('negative total (a credit)' if Decimal(str(v['amount'])) < 0 else
-                               'no lines' if not v.get('line_items') else 'other')] += 1
+            c['not_mapped:' + ('no lines' if not v.get('line_items') else 'other')] += 1
     for org, r in sorted(mapped.items()):
         v = vendor.get(org)
         if v is None:
@@ -84,9 +86,16 @@ def fidelity(invoices, mirror):
             continue
         c['compared'] += 1
         classes = set()
+        credit = r.get('kind') == 'credit'
+        if credit:
+            c['credit_notes_compared'] += 1
+        if credit != (Decimal(str(v['amount'])) < 0):
+            classes.add('kind differs from the sign of Harvest\'s total')
         total, _ = cents(v['amount'])
         if r['total'] == total:
             c['total_matches_to_the_cent'] += 1
+            if credit:
+                c['credit_notes_total_matches_to_the_cent'] += 1
         else:
             classes.add('total differs')
         if r['subtotal'] + r['tax'] != r['total']:
@@ -118,6 +127,9 @@ def fidelity(invoices, mirror):
 def classify(ts, invoices, by_invoice, iid, c, variant_hits):
     """Draft one real invoice from the entries Harvest billed on it; count its class."""
     r = invoices[iid]
+    if r.get('kind') == 'credit':
+        c['credit_note'] += 1
+        return
     es = by_invoice.get(iid, [])
     kinds = {l.get('x_harvest_kind', '') for l in r['lines']}
     if not es:
@@ -203,6 +215,7 @@ def print_drafting(label, c, variant_hits, blind=True):
     print(f'  hours match, amount differs:       {pct(c["hours_match_amount_differs"], n)}')
     print(f'  hours differ:                      {pct(c["hours_differ"], n)}')
     print(f'  not from time at all:              {pct(c["not_from_time"], n)}')
+    print(f'  credit notes (not drafted):        {pct(c["credit_note"], n)}')
     for k, v in sorted(c.items()):
         if ':' in k:
             print(f'    {k}: {v}')
@@ -247,6 +260,7 @@ def main():
               f'({c["vendor_invoices"]} in the mirror)')
         print(f'  total matches to the cent:         {pct(c["total_matches_to_the_cent"], c["compared"])}')
         print(f'  with any mismatch:                 {pct(c["with_a_mismatch"], c["compared"])}')
+        print(f'  credit notes matching to the cent: {c["credit_notes_total_matches_to_the_cent"]} of {c["credit_notes_compared"]}')
         for k, v in sorted(c.items()):
             if ':' in k:
                 print(f'    {k}: {v}')

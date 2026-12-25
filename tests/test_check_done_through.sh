@@ -51,6 +51,13 @@ sed -i 's/^invoice = .*$/invoice = "2027-002"/' "$old"
 expect pass "change only the invoice of a finished entry"
 rm "$old"
 expect fail "remove a finished entry"
+billed=time-entries/ana/2027/01/07/01jh5k2m4n6p8q0r2s4t6v8w0x.toml
+sed -i 's/^minutes = 60$/minutes = 45/' "$billed"
+expect fail "change the minutes of a billed entry after Ana's done-through"
+sed -i 's/^notes = .*$/notes = "Reworded"/' "$billed"
+expect fail "change the notes of a billed entry"
+rm "$billed"
+expect fail "remove a billed entry"
 f=time-entries/ana/2027/01/07/01jh5k2m4n6p8q0r2s4t6v8w0x.toml
 mkdir -p time-entries/ana/2027/01/03 && sed 's/^date = .*$/date = "2027-01-03"/' "$f" > time-entries/ana/2027/01/03/01jh5k2m4n6p8q0r2s4t6v8w0x.toml && rm "$f"
 expect fail "move an open entry back into finished time"

@@ -5,7 +5,7 @@
 [gitsheet]
 root = 'time-entries'
 path = '${{ person }}/${{ date: YYYY/MM/DD }}/${{ id }}'
-implements = ['gitsheets.io/timesheet/time-entry/v1']
+implements = ['gitsheets.io/timesheet/time-entry/v1', 'gitsheets.io/timesheet/time-entry-billing/v1']
 
 [gitsheet.fields.person]
 reference = { sheet = 'people' }
