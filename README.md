@@ -1,6 +1,6 @@
 # gitsheets kits
 
-Ready-made record formats ("contracts") for [gitsheets](https://github.com/JarvusInnovations/gitsheets), with an example repository and importers for each.
+Ready-made record formats ("contracts") for [gitsheets](https://www.npmjs.com/package/gitsheets), with an example repository and importers for each.
 
 The first kit is **Timesheet**: a small, vendor-neutral format a team can run its time tracking on.
 
