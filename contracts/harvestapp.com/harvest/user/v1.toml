@@ -1,0 +1,52 @@
+"$id" = "https://harvestapp.com/harvest/user/v1"
+"$schema" = "http://json-schema.org/draft-07/schema#"
+description = "One Harvest user (GET /v2/users). The record is the Harvest API v2 object as a sync mirrors it: nested objects flattened to parent_child keys (client.id becomes client_id), arrays kept as arrays of flattened objects, and fields the API returned as null left out. Only the fields a mapping reads are described here; every other field Harvest sends passes through unchecked."
+required = ["id", "first_name", "last_name", "email", "is_active", "is_contractor", "timezone", "weekly_capacity", "created_at", "updated_at"]
+title = "Harvest user"
+type = "object"
+
+[properties.created_at]
+description = "When the record was created in Harvest. RFC 3339, in UTC."
+format = "date-time"
+type = "string"
+
+[properties.email]
+description = "Email address."
+type = "string"
+
+[properties.first_name]
+description = "First name."
+type = "string"
+
+[properties.id]
+description = "Harvest's numeric id of the user."
+type = "integer"
+
+[properties.is_active]
+description = "False once the user is archived."
+type = "boolean"
+
+[properties.is_contractor]
+description = "Whether the user is a contractor."
+type = "boolean"
+
+[properties.last_name]
+description = "Last name."
+type = "string"
+
+[properties.slug]
+description = "Added by the mirror, not sent by Harvest: a stable kebab-case key for the person."
+type = "string"
+
+[properties.timezone]
+description = "The user's time zone as a Rails zone name (Eastern Time (US & Canada)), not IANA."
+type = "string"
+
+[properties.updated_at]
+description = "When the record last changed in Harvest. RFC 3339, in UTC."
+format = "date-time"
+type = "string"
+
+[properties.weekly_capacity]
+description = "Hours the user is expected to work a week, in seconds."
+type = "integer"

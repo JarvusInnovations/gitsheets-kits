@@ -1,0 +1,7 @@
+[gitsheet]
+root = 'users'
+path = '${{ slug }}'
+
+[gitsheet.schema]
+type = 'object'
+required = ['slug']

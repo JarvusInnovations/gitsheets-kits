@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# Rebuild the canonical TOML contract documents from tools/build-contracts.py.
+# Rebuild the canonical TOML contract documents from tools/build-contracts.py
+# and tools/build-harvest-contracts.py.
 #
 # Renders each contract as JSON, adopts it with `gitsheets contracts adopt` in a
 # throwaway repository (adopt is what produces the canonical, identity-bearing
 # TOML), and copies the results to contracts/ and to each example repository's
 # vendored copies: timesheet/ gets gitsheets.io/timesheet/*, ledger/ gets
-# gitsheets.io/ledger/*.
+# gitsheets.io/ledger/*. The Harvest vendor contracts (harvestapp.com/harvest/*)
+# go to contracts/ only: no example repository implements them.
 #
 # Published versions are immutable: run this only while a version is unreleased.
 set -euo pipefail
@@ -15,6 +17,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 python3 -I "$here/tools/build-contracts.py" "$work/json" >/dev/null
+python3 -I "$here/tools/build-harvest-contracts.py" "$work/json" >/dev/null
 mkdir "$work/repo"
 cd "$work/repo"
 git init -q -b main
@@ -26,9 +29,9 @@ for f in "$work"/json/*.json; do
 done
 git checkout -q HEAD -- .
 src=.gitsheets/contracts/gitsheets.io
-rm -rf "$here/contracts/gitsheets.io"
+rm -rf "$here/contracts/gitsheets.io" "$here/contracts/harvestapp.com"
 mkdir -p "$here/contracts"
-cp -R "$src" "$here/contracts/"
+cp -R "$src" .gitsheets/contracts/harvestapp.com "$here/contracts/"
 for kit in timesheet ledger; do
   dest="$here/$kit/.gitsheets/contracts/gitsheets.io"
   rm -rf "$dest"

@@ -1,0 +1,114 @@
+"$id" = "https://harvestapp.com/harvest/estimate/v1"
+"$schema" = "http://json-schema.org/draft-07/schema#"
+description = "One Harvest estimate (GET /v2/estimates), with its line items. The record is the Harvest API v2 object as a sync mirrors it: nested objects flattened to parent_child keys (client.id becomes client_id), arrays kept as arrays of flattened objects, and fields the API returned as null left out. Only the fields a mapping reads are described here; every other field Harvest sends passes through unchecked."
+required = ["id", "number", "client_id", "state", "issue_date", "currency", "amount", "tax_amount", "tax2_amount", "discount_amount", "line_items", "created_at", "updated_at"]
+title = "Harvest estimate"
+type = "object"
+
+[properties.accepted_at]
+description = "When it was accepted. RFC 3339, in UTC."
+format = "date-time"
+type = "string"
+
+[properties.amount]
+description = "The estimate total, after discount and tax. A decimal amount in the record's currency, as Harvest sends it."
+type = "number"
+
+[properties.client_id]
+description = "The Harvest id of the client (flattened from the nested object)."
+type = "integer"
+
+[properties.created_at]
+description = "When the record was created in Harvest. RFC 3339, in UTC."
+format = "date-time"
+type = "string"
+
+[properties.currency]
+description = "The currency of every amount on the estimate. ISO 4217 code (USD)."
+pattern = "^[A-Z]{3}$"
+type = "string"
+
+[properties.declined_at]
+description = "When it was declined. RFC 3339, in UTC."
+format = "date-time"
+type = "string"
+
+[properties.discount_amount]
+description = "Discount taken off the line total. A decimal amount in the record's currency, as Harvest sends it."
+type = "number"
+
+[properties.id]
+description = "Harvest's numeric id of the estimate."
+type = "integer"
+
+[properties.issue_date]
+description = "The estimate date. YYYY-MM-DD."
+format = "date"
+type = "string"
+
+[properties.line_items]
+description = "The estimate's lines, in order."
+type = "array"
+
+[properties.line_items.items]
+required = ["id", "kind", "description", "quantity", "unit_price", "amount"]
+type = "object"
+
+[properties.line_items.items.properties.amount]
+description = "The line total, frozen when the estimate was made. A decimal amount in the record's currency, as Harvest sends it."
+type = "number"
+
+[properties.line_items.items.properties.description]
+description = "The line text the customer reads."
+type = "string"
+
+[properties.line_items.items.properties.id]
+description = "Harvest's numeric id of the line item."
+type = "integer"
+
+[properties.line_items.items.properties.kind]
+description = "The item category (Service, Product, and any the account defines)."
+type = "string"
+
+[properties.line_items.items.properties.quantity]
+description = "How many units, frozen when the estimate was made."
+type = "number"
+
+[properties.line_items.items.properties.unit_price]
+description = "The price of one unit, frozen when the estimate was made. A decimal amount in the record's currency, as Harvest sends it."
+type = "number"
+
+[properties.notes]
+description = "Notes printed on the estimate."
+type = "string"
+
+[properties.number]
+description = "The estimate number the customer sees."
+type = "string"
+
+[properties.sent_at]
+description = "When it was sent. RFC 3339, in UTC."
+format = "date-time"
+type = "string"
+
+[properties.state]
+description = "Where the estimate stands."
+enum = ["draft", "sent", "accepted", "declined"]
+type = "string"
+
+[properties.subject]
+description = "The estimate subject line."
+type = "string"
+
+[properties.tax2_amount]
+description = "Second tax. A decimal amount in the record's currency, as Harvest sends it."
+type = "number"
+
+[properties.tax_amount]
+description = "First tax. A decimal amount in the record's currency, as Harvest sends it."
+type = "number"
+
+[properties.updated_at]
+description = "When the record last changed in Harvest. RFC 3339, in UTC."
+format = "date-time"
+type = "string"

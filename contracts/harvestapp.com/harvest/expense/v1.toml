@@ -1,0 +1,87 @@
+"$id" = "https://harvestapp.com/harvest/expense/v1"
+"$schema" = "http://json-schema.org/draft-07/schema#"
+description = "One Harvest expense (GET /v2/expenses). The record is the Harvest API v2 object as a sync mirrors it: nested objects flattened to parent_child keys (client.id becomes client_id), arrays kept as arrays of flattened objects, and fields the API returned as null left out. Only the fields a mapping reads are described here; every other field Harvest sends passes through unchecked."
+required = ["id", "spent_date", "user_id", "client_id", "project_id", "expense_category_id", "units", "total_cost", "billable", "is_billed", "is_locked", "approval_status", "created_at", "updated_at"]
+title = "Harvest expense"
+type = "object"
+
+[[allOf]]
+description = "A expense that names an invoice is billed."
+
+[allOf.if]
+required = ["invoice_id"]
+
+[allOf.then.properties.is_billed]
+const = true
+
+[properties.approval_status]
+description = "Where the record stands in Harvest's approval workflow."
+enum = ["unsubmitted", "submitted", "approved"]
+type = "string"
+
+[properties.billable]
+description = "Whether the expense may be billed."
+type = "boolean"
+
+[properties.client_id]
+description = "The Harvest id of the client (flattened from the nested object)."
+type = "integer"
+
+[properties.created_at]
+description = "When the record was created in Harvest. RFC 3339, in UTC."
+format = "date-time"
+type = "string"
+
+[properties.expense_category_id]
+description = "The Harvest id of the expense category (flattened from the nested object)."
+type = "integer"
+
+[properties.id]
+description = "Harvest's numeric id of the expense."
+type = "integer"
+
+[properties.invoice_id]
+description = "The Harvest id of the invoice that billed the expense; absent when it is not on an invoice (flattened from the nested object)."
+type = "integer"
+
+[properties.is_billed]
+description = "True once billed. A billed expense may have no invoice_id."
+type = "boolean"
+
+[properties.is_locked]
+description = "True when Harvest will not let the expense be edited."
+type = "boolean"
+
+[properties.notes]
+description = "The expense's notes."
+type = "string"
+
+[properties.project_id]
+description = "The Harvest id of the project (flattened from the nested object)."
+type = "integer"
+
+[properties.receipt_file_name]
+description = "The receipt's file name, when a receipt is attached."
+type = "string"
+
+[properties.spent_date]
+description = "The day the expense was incurred. YYYY-MM-DD."
+format = "date"
+type = "string"
+
+[properties.total_cost]
+description = "What the expense cost. A decimal amount in the record's currency, as Harvest sends it."
+type = "number"
+
+[properties.units]
+description = "Quantity, for a unit-priced category; 1 otherwise."
+type = "number"
+
+[properties.updated_at]
+description = "When the record last changed in Harvest. RFC 3339, in UTC."
+format = "date-time"
+type = "string"
+
+[properties.user_id]
+description = "The Harvest id of the user who logged it (flattened from the nested object)."
+type = "integer"

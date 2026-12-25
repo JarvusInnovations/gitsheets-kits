@@ -1,0 +1,153 @@
+"$id" = "https://harvestapp.com/harvest/time-entry/v1"
+"$schema" = "http://json-schema.org/draft-07/schema#"
+description = "One Harvest time entry (GET /v2/time_entries). The record is the Harvest API v2 object as a sync mirrors it: nested objects flattened to parent_child keys (client.id becomes client_id), arrays kept as arrays of flattened objects, and fields the API returned as null left out. Only the fields a mapping reads are described here; every other field Harvest sends passes through unchecked."
+required = ["id", "spent_date", "user_id", "client_id", "project_id", "task_id", "task_assignment_id", "user_assignment_id", "hours", "hours_without_timer", "rounded_hours", "is_running", "billable", "is_billed", "is_locked", "approval_status", "created_at", "updated_at"]
+title = "Harvest time entry"
+type = "object"
+
+[[allOf]]
+description = "A time entry that names an invoice is billed."
+
+[allOf.if]
+required = ["invoice_id"]
+
+[allOf.then.properties.is_billed]
+const = true
+
+[[allOf]]
+description = "A running entry says when its timer started."
+
+[allOf.if.properties.is_running]
+const = true
+
+[allOf.then]
+required = ["timer_started_at"]
+
+[properties.approval_status]
+description = "Where the record stands in Harvest's approval workflow."
+enum = ["unsubmitted", "submitted", "approved"]
+type = "string"
+
+[properties.billable]
+description = "Whether the time may be billed."
+type = "boolean"
+
+[properties.billable_rate]
+description = "The billable hourly rate Harvest stamped on the entry when it was saved. Absent on non-billable entries and on some billable ones. A decimal amount in the record's currency, as Harvest sends it."
+type = "number"
+
+[properties.client_id]
+description = "The Harvest id of the client (flattened from the nested object)."
+type = "integer"
+
+[properties.created_at]
+description = "When the record was created in Harvest. RFC 3339, in UTC."
+format = "date-time"
+type = "string"
+
+[properties.ended_time]
+description = "Wall-clock end as Harvest shows it, with no date or zone."
+type = "string"
+
+[properties.external_reference_account_id]
+description = "The integration's account id."
+type = "string"
+
+[properties.external_reference_group_id]
+description = "The integration's group id."
+type = "string"
+
+[properties.external_reference_id]
+description = "The integration's own id for the item."
+type = "string"
+
+[properties.external_reference_permalink]
+description = "A link to the item in the integration."
+type = "string"
+
+[properties.external_reference_service]
+description = "The integration the entry was tracked from, when any."
+type = "string"
+
+[properties.hours]
+description = "The tracked time in decimal hours, as entered or timed, before any rounding. This is the authoritative amount and the one a mapping reads. Negative and zero values occur. While is_running is true it includes the open timer run and is still growing."
+type = "number"
+
+[properties.hours_without_timer]
+description = "The tracked hours saved before the open timer run. Equal to hours when no timer is running."
+type = "number"
+
+[properties.id]
+description = "Harvest's numeric id of the time entry."
+type = "integer"
+
+[properties.invoice_id]
+description = "The Harvest id of the invoice that billed the entry; absent when it is not on an invoice (flattened from the nested object)."
+type = "integer"
+
+[properties.is_billed]
+description = "True once the entry is billed: on a Harvest invoice, or marked billed by hand. A billed entry may have no invoice_id."
+type = "boolean"
+
+[properties.is_locked]
+description = "True when Harvest will not let the entry be edited (approved, invoiced, archived project or closed period)."
+type = "boolean"
+
+[properties.is_running]
+description = "True when a timer is still open on this entry: hours is still growing and the entry is not finished. A mirror taken at that moment holds a partial amount."
+type = "boolean"
+
+[properties.locked_reason]
+description = "Why the entry is locked, in Harvest's words. Present when is_locked is true."
+type = "string"
+
+[properties.notes]
+description = "The entry's notes, byte for byte. Absent when empty."
+type = "string"
+
+[properties.project_id]
+description = "The Harvest id of the project (flattened from the nested object)."
+type = "integer"
+
+[properties.rounded_hours]
+description = "Not authoritative: a view Harvest computes on every read from the account's current rounding setting, not a stored fact. It changes retroactively when that setting changes, even on locked and invoiced entries, so it need not match what was billed. What was billed is on the invoice's line items."
+type = "number"
+
+[properties.spent_date]
+description = "The day the time counts toward. YYYY-MM-DD."
+format = "date"
+type = "string"
+
+[properties.started_time]
+description = "Wall-clock start as Harvest shows it (for example 8:00am), with no date or zone."
+type = "string"
+
+[properties.task_assignment_id]
+description = "The Harvest id of the project's task assignment (flattened from the nested object)."
+type = "integer"
+
+[properties.task_id]
+description = "The Harvest id of the task (flattened from the nested object)."
+type = "integer"
+
+[properties.timer_started_at]
+description = "When the open timer run started. Present while is_running is true. RFC 3339, in UTC."
+format = "date-time"
+type = "string"
+
+[properties.updated_at]
+description = "When the record last changed in Harvest. RFC 3339, in UTC."
+format = "date-time"
+type = "string"
+
+[properties.user_assignment_id]
+description = "The Harvest id of the project's user assignment (flattened from the nested object)."
+type = "integer"
+
+[properties.user_id]
+description = "The Harvest id of the user who tracked the time (flattened from the nested object)."
+type = "integer"
+
+[properties.user_slug]
+description = "Added by the mirror, not sent by Harvest: the slug of the user record, so a mirror can file entries by person."
+type = "string"
