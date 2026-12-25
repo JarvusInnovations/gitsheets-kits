@@ -161,28 +161,21 @@ task = doc(
 )
 
 
-day = doc(
-    'day', 'Day',
-    ("One person's statement about one of their days: whether that day's time entries are complete. "
-     'Optional, and kept beside the entries, never around them: entries stay the record of time. '
-     'A day with no Day record is not stated, which is never an error and never means done. A day '
-     'with no entries can be done (a day off). Done is not an approval and starts no review. A week, '
-     'a month or any period is complete when each of its days is done.' + EXT),
-    ['person', 'date', 'done'],
+done_through = doc(
+    'done-through', 'Done through',
+    ("The date up to which one person's time is finished. One record per person. Every day up to and "
+     'including through is complete, including days with no entries, which count as zero hours. With no '
+     'record, nothing is stated as finished. Rules a tool or check enforces, beyond this schema: through '
+     'only moves forward in normal use; no time entry dated on or before through is added, changed or '
+     'removed except a correcting entry (one with corrects) and the billing fields billed and invoice; a '
+     'period is complete for a person when through is on or after its last day.' + EXT),
+    ['person', 'through'],
     {
-        'person': key('Whose day: the id of a person record. With date, the identity of the record.'),
-        'date': {'type': 'string', 'format': 'date',
-                 'description': "The day, YYYY-MM-DD, in the person's own local time, as time entries use it."},
-        'done': {'type': 'boolean',
-                 'description': ("True: the person, or a tool acting for them, says this day's entries are "
-                                 'complete. False: said to be still open. Marking a day done changes no entry, '
-                                 'and the contract does not stop an entry being added afterwards (an app may warn).')},
-        'note': {'type': 'string', 'description': 'Free text about the day, such as "Public holiday".'},
-        'done_at': {'type': 'string', 'format': 'date-time',
-                    'description': 'When it was marked done, RFC 3339 with offset.'},
-        'done_by': {'type': 'string', 'minLength': 1,
-                    'description': ('Who or what marked it: a person id when a person did, otherwise the name '
-                                    'of the tool or agent (timesheet-bot).')},
+        'person': key('Whose time: the id of a person record. The identity of this record.'),
+        'through': {'type': 'string', 'format': 'date',
+                    'description': "The last finished day, YYYY-MM-DD, in the person's own local time."},
+        'updated_at': {'type': 'string', 'format': 'date-time',
+                       'description': 'When through was last moved, RFC 3339 with offset.'},
         'origin': origin(),
     },
 )
@@ -293,7 +286,7 @@ invoice = doc(
 out = sys.argv[1]
 os.makedirs(out, exist_ok=True)
 for n, d in [('time-entry', time_entry), ('person', person), ('client', client), ('project', project),
-             ('task', task), ('day', day), ('rate', rate), ('invoice', invoice)]:
+             ('task', task), ('done-through', done_through), ('rate', rate), ('invoice', invoice)]:
     with open(os.path.join(out, f'{n}.v1.json'), 'w') as fh:
         json.dump(d, fh, indent=2, sort_keys=True)
         fh.write('\n')

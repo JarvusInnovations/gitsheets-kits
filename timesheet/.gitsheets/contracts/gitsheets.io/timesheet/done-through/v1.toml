@@ -1,0 +1,28 @@
+"$id" = "https://gitsheets.io/timesheet/done-through/v1"
+"$schema" = "http://json-schema.org/draft-07/schema#"
+description = "The date up to which one person's time is finished. One record per person. Every day up to and including through is complete, including days with no entries, which count as zero hours. With no record, nothing is stated as finished. Rules a tool or check enforces, beyond this schema: through only moves forward in normal use; no time entry dated on or before through is added, changed or removed except a correcting entry (one with corrects) and the billing fields billed and invoice; a period is complete for a person when through is on or after its last day. Fields not defined here are allowed; name your own with an x_ prefix (x_<namespace>_<name>, or a table x_<namespace>) so a later contract version can never collide with them."
+required = ["person", "through"]
+title = "Done through"
+type = "object"
+
+[properties.origin]
+description = "Where this record came from, when it was created in another system: <system>:<that system's id>, for example harvest:time_entries/123 or toggl:time_entries/456. The part before the first colon names the system in lowercase; the rest is opaque to this contract. Leave it out for records created here. Importers use it to find a record again on re-import."
+pattern = '^[a-z][a-z0-9+.-]*:[^\s]+$'
+type = "string"
+
+[properties.person]
+description = "Whose time: the id of a person record. The identity of this record."
+maxLength = 128
+minLength = 1
+pattern = "^[a-z0-9]+(-[a-z0-9]+)*$"
+type = "string"
+
+[properties.through]
+description = "The last finished day, YYYY-MM-DD, in the person's own local time."
+format = "date"
+type = "string"
+
+[properties.updated_at]
+description = "When through was last moved, RFC 3339 with offset."
+format = "date-time"
+type = "string"
