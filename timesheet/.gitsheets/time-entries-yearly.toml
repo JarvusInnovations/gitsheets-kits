@@ -1,0 +1,13 @@
+# Derived: one record per person per year. Never edit these files by hand.
+[gitsheet]
+root = 'time-entries-yearly'
+path = '${{ person }}/${{ date: YYYY }}'
+
+[gitsheet.rollup]
+from = 'time-entries'
+
+[gitsheet.rollup.aggregates]
+entries = { count = true }
+seconds = { sum = 'seconds' }
+billable_seconds = { sum = 'seconds', where = { billable = true } }
+seconds_by_project = { sum = 'seconds', groupBy = 'project' }

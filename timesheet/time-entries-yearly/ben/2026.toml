@@ -1,0 +1,10 @@
+billable_seconds = 5400
+configTree = "c781bbd7b0d9e8557b07636ec234bee23a1846f7"
+date = 2026-01-01
+entries = 1
+person = "ben"
+seconds = 5400
+sourceTree = "3bedd9fbabfd33c616a653c1cc853a01d2a3bab3"
+
+[seconds_by_project]
+acme-support = 5400

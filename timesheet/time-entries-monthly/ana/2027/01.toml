@@ -1,0 +1,10 @@
+billable_seconds = 20700
+configTree = "c781bbd7b0d9e8557b07636ec234bee23a1846f7"
+date = 2027-01-01
+entries = 4
+person = "ana"
+seconds = 20700
+sourceTree = "18befb4e92877aa31cf642195d4061e08df4763b"
+
+[seconds_by_project]
+acme-website-rebuild = 20700

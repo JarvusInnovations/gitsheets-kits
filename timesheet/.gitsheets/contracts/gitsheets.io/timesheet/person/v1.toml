@@ -1,0 +1,37 @@
+"$id" = "https://gitsheets.io/timesheet/person/v1"
+"$schema" = "http://json-schema.org/draft-07/schema#"
+description = "Someone who records time. Fields not defined here are allowed; name your own with an x_ prefix (x_<namespace>_<name>, or a table x_<namespace>) so a later contract version can never collide with them."
+required = ["id", "name"]
+title = "Person"
+type = "object"
+
+[properties.active]
+description = "False when the record is archived and should not be offered for new time. Absent means active."
+type = "boolean"
+
+[properties.email]
+description = "Contact email. Optional."
+format = "email"
+type = "string"
+
+[properties.id]
+description = "Stable, human-readable identifier, used as the person field of time entries and in file paths (ana-lima). Never reused for someone else."
+maxLength = 128
+minLength = 1
+pattern = "^[a-z0-9]+(-[a-z0-9]+)*$"
+type = "string"
+
+[properties.name]
+description = "Name to show."
+minLength = 1
+type = "string"
+
+[properties.origin]
+description = "Where this record came from, when it was created in another system: <system>:<that system's id>, for example harvest:time_entries/123 or toggl:time_entries/456. The part before the first colon names the system in lowercase; the rest is opaque to this contract. Leave it out for records created here. Importers use it to find a record again on re-import."
+pattern = '^[a-z][a-z0-9+.-]*:[^\s]+$'
+type = "string"
+
+[properties.timezone]
+description = "IANA time zone the person keeps their days in (America/New_York). The date of their entries is a day in this zone."
+minLength = 1
+type = "string"

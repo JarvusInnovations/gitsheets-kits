@@ -1,0 +1,7 @@
+[gitsheet]
+root = 'tasks'
+path = '${{ id }}'
+implements = ['gitsheets.io/timesheet/task/v1']
+
+[gitsheet.fields.project]
+reference = { sheet = 'projects' }

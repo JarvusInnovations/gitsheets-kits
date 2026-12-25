@@ -1,0 +1,20 @@
+# One file per entry, filed under the person and the day it counts toward:
+#   time-entries/ana/2027/01/04/01jgx3m4k8w5r7t2v9b6n0c1d3.toml
+# Each person's files live apart, so two people recording time at once never
+# touch the same directory.
+[gitsheet]
+root = 'time-entries'
+path = '${{ person }}/${{ date: YYYY/MM/DD }}/${{ id }}'
+implements = ['gitsheets.io/timesheet/time-entry/v1']
+
+[gitsheet.fields.person]
+reference = { sheet = 'people' }
+
+[gitsheet.fields.project]
+reference = { sheet = 'projects' }
+
+[gitsheet.fields.task]
+reference = { sheet = 'tasks' }
+
+[gitsheet.fields.corrects]
+reference = { sheet = 'time-entries', field = 'id' }

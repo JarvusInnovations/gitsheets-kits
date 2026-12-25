@@ -1,0 +1,17 @@
+billable = true
+billed = true
+date = "2026-12-14"
+id = "harvest-1000001"
+invoice = "harvest:invoices/2000001"
+notes = "Imported example"
+origin = "harvest:time_entries/1000001"
+person = "ben"
+project = "acme-support"
+seconds = 5400
+status = "approved"
+task = "development"
+
+[x_harvest]
+created_at = "2026-12-14T17:02:11Z"
+locked_reason = "Item Invoiced and Approved"
+rounded_hours = 1.5
