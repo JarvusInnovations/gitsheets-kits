@@ -110,8 +110,8 @@ The `origin` path is Harvest's own API resource name, so `harvest:time_entries/1
 | `project_id`, `task_id` | `project`, `task` | The project and task keys |
 | `notes` | `notes` | Unchanged, byte for byte; left out when empty |
 | `billable` | `billable` | Unchanged |
-| `is_billed` | `billed` | Unchanged. Billed with no `invoice_id` (marked billed by hand) maps to `billed = true` with no `invoice`, which the contract defines as billed outside any invoice record. |
-| `invoice_id` | `invoice` | The ledger invoice's id; for an invoice that is not mapped (a credit), `harvest:invoices/<id>` |
+| `is_billed` | `billed` | Unchanged, on every entry, `true` or `false`. A field of the billing extension (`gitsheets.io/timesheet/time-entry-billing/v1`), which the imported timesheet's `time-entries` sheet adopts beside the core contract. Billed with no `invoice_id` (marked billed by hand) maps to `billed = true` with no `invoice`, which the extension defines as billed outside any invoice record. |
+| `invoice_id` | `invoice` | Billing extension. The ledger invoice's id; for an invoice that is not mapped (one with no lines), `harvest:invoices/<id>` |
 | `approval_status` | `x_harvest.approval_status` | Kept as an extension: approval is not in the contract |
 | `is_locked`, `locked_reason` | `x_harvest.is_locked`, `x_harvest.locked_reason` | Kept as an extension |
 | `started_time`, `ended_time` | `x_harvest.started_time`, `x_harvest.ended_time` | Wall-clock times with no date or zone, so they cannot become `start` and `end` |
@@ -195,7 +195,7 @@ The rates on Harvest's assignment and user records are not used: they hold only 
 | `subject`, `purchase_order`, `payment_term`, `retainer_id`, `estimate_id`, timestamps | `x_harvest.*` | |
 | the PDF | attachment `invoice.pdf` | With `load.sh --pdfs <mirror-repo>` |
 
-**Time entries and lines.** Harvest records which invoice billed an entry (`invoice_id`), never which line. So the mapping says exactly that: each time entry names its invoice, and each invoice carries its frozen lines, and nothing ties an entry to a line. Lines never get `time_entries` from this mapping. That field stays in the Invoice contract for a producer that knows, at billing time, which entries each line bills.
+**Time entries and lines.** Harvest records which invoice billed an entry (`invoice_id`), never which line. So the mapping says exactly that: each time entry names its invoice (billing extension), and each invoice carries its frozen lines, and nothing ties an entry to a line. Lines never get `time_entries` from this mapping. That field stays in the Invoice contract for a producer that knows, at billing time, which entries each line bills.
 
 ## What does not map cleanly
 
