@@ -29,21 +29,24 @@ expect pass "no change"
 entry time-entries/ana/2027/01/07/late.toml 'date = "2027-01-07"
 id = "late"
 person = "ana"
-seconds = 900'
+project = "acme-support"
+minutes = 15'
 expect pass "add an entry after Ana's done-through"
 entry time-entries/ana/2027/01/05/late.toml 'date = "2027-01-05"
 id = "late"
 person = "ana"
-seconds = 900'
+project = "acme-support"
+minutes = 15'
 expect fail "add an entry on Ana's done-through date"
 entry time-entries/ana/2027/01/04/fix.toml 'corrects = "01jgx3m4k8w5r7t2v9b6n0c1d3"
 date = "2027-01-04"
 id = "fix"
 person = "ana"
-seconds = -900'
+project = "acme-website-rebuild"
+minutes = -15'
 expect pass "add a correcting entry before Ana's done-through"
-sed -i 's/^seconds = 10800$/seconds = 9000/' "$old"
-expect fail "change the seconds of a finished entry"
+sed -i 's/^minutes = 180$/minutes = 150/' "$old"
+expect fail "change the minutes of a finished entry"
 sed -i 's/^invoice = .*$/invoice = "2027-002"/' "$old"
 expect pass "change only the invoice of a finished entry"
 rm "$old"
@@ -57,7 +60,8 @@ sed -i 's/^through = .*$/through = "2027-01-09"/' done-through/ana.toml
 entry time-entries/ana/2027/01/08/fri.toml 'date = "2027-01-08"
 id = "fri"
 person = "ana"
-seconds = 3600'
+project = "acme-support"
+minutes = 60'
 expect pass "submit: move done-through forward and add that week's entries together"
 
 if [ "$fail" -eq 0 ]; then echo "== all tests passed"; else echo "== FAILED"; fi

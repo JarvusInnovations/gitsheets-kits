@@ -14,17 +14,17 @@ What goes on a draft:
 
 - Every time entry dated in the period whose project belongs to the customer
   (the project's client), that is billable, and that is not yet billed
-  (unless --include-billed). Correcting entries (negative seconds) are
+  (unless --include-billed). Correcting entries (negative minutes) are
   included and net out inside their line.
 - Each entry is priced with the rate the Rate contract's resolution order
   picks for it. An entry with no rate is left off and reported.
 - Entries are grouped into lines by --group: project, project-task (the
   default), person, entry (one line per entry) or all (one line). Entries
   in one group with different rates make one line per rate.
-- quantity is hours rounded half up to 0.01; amount is quantity times the
-  rate, rounded half up to a whole minor unit. --round-up-minutes N first
-  rounds each entry up to a multiple of N minutes, for organisations that
-  bill rounded time.
+- quantity is the entries' minutes as hours, rounded half up to 0.01;
+  amount is quantity times the rate, rounded half up to a whole minor unit.
+  --round-up-minutes N first rounds each entry up to a multiple of N
+  minutes, for organisations that bill rounded time.
 
 With --require-done-through it refuses to draft a period that someone with
 billable time in it has not finished (their done-through date is before the
@@ -139,12 +139,11 @@ def half_up(value, exp='1'):
     return value.quantize(Decimal(exp), rounding=ROUND_HALF_UP)
 
 
-def entry_seconds(entry, round_up_minutes):
-    s = entry['seconds']
-    if round_up_minutes and s > 0:
-        step = round_up_minutes * 60
-        s = -(-s // step) * step
-    return s
+def entry_minutes(entry, round_up_minutes):
+    m = entry['minutes']
+    if round_up_minutes and m > 0:
+        m = -(-m // round_up_minutes) * round_up_minutes
+    return m
 
 
 def describe(group, key, names, entries):
@@ -218,11 +217,11 @@ def draft(ts, date_from, date_to, customer=None, group='project-task', round_up_
             lines = []
             for (key, rid) in sorted(buckets[client][cur], key=lambda k: (tuple(x or '' for x in k[0]), k[1])):
                 es = buckets[client][cur][(key, rid)]
-                secs = sum(entry_seconds(e, round_up_minutes) for e in es)
-                if secs == 0:
+                mins = sum(entry_minutes(e, round_up_minutes) for e in es)
+                if mins == 0:
                     continue
                 unit = rate_of[rid]['amount']
-                qty = half_up(Decimal(secs) / 3600, '0.01')
+                qty = half_up(Decimal(mins) / 60, '0.01')
                 line = {
                     'description': describe(group, key, names, es),
                     'quantity': float(qty),

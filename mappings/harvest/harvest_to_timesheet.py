@@ -1,52 +1,65 @@
 #!/usr/bin/env python3
-"""Map a Harvest export into Timesheet, Rate and Invoice contract records.
+"""Map a Harvest mirror into Timesheet, Rate and Invoice contract records.
 
-Input: a directory laid out like a gitsheets export of the Harvest v2 API, one
-TOML file per record:
+Input: a Harvest mirror, a gitsheets repository holding Harvest's records in
+Harvest's own shape (one sheet per kind of record, nested objects flattened
+to parent_child keys, nulls left out), read at one branch or commit and never
+written:
 
     users/<slug>.toml
     clients/<id>.toml
     projects/<client_id>/<id>.toml
     tasks/<id>.toml
     time-entries/<user_slug>/<YYYY>/<MM>/<DD>/<id>.toml
-    invoices/<YYYY>/<id>.toml            (optional; PDF at invoices/<YYYY>/<id>/invoice.pdf)
+    invoices/<YYYY>/<id>.toml            (PDF at invoices/<YYYY>/<id>/invoice.pdf)
 
-Each file holds the Harvest API object with nested objects flattened to
-top-level fields (project_id, task_name, user_assignment_hourly_rate), as
-described in mappings/harvest/README.md.
+Sheet roots come from the mirror's .gitsheets/<sheet>.toml. Before reading
+anything it runs validate-mirror.sh on the same branch, and refuses to map a
+mirror that does not validate against harvestapp.com/harvest/*/v1.
 
 Output, in <out-dir>: one JSON Lines file per sheet,
 
     timesheet:  people, clients, projects, tasks, rates, time-entries
     ledger:     customers, invoices
 
-plus invoice-pdfs.tsv (record path, PDF path in the export) and report.json
+plus invoice-pdfs.tsv (record path, PDF path in the mirror) and report.json
 with counts. Load them with load.sh.
+
+Time: minutes = Harvest's raw hours x 60, rounded half up (away from zero for
+negative hours). rounded_hours is never read. Running timers, zero-hour
+entries and entries that round to zero minutes are skipped and counted.
+Negative hours are carried as negative minutes, or with
+--negative-hours refuse, left out and listed by Harvest id in report.json.
 
 Re-import: with --existing <timesheet-repo> (and --existing-ledger
 <ledger-repo>), every record whose origin is already in that repository keeps
 the id it has there, so a rename in Harvest changes the record's fields, never
 its id or path. New records get keys that do not collide with existing ones.
 
-The mapping is deterministic: the same export (and the same existing
-repositories) give byte-identical output. Files are read in sorted order and
-nothing depends on the clock, the host or the time zone.
+The mapping is deterministic: the same mirror commit (and the same existing
+repositories) give byte-identical output. Records are read in sorted path
+order and nothing depends on the clock, the host or the time zone.
 
-Usage: python3 -I harvest_to_timesheet.py <export-dir> <out-dir>
+Usage: python3 -I harvest_to_timesheet.py <mirror-repo> <out-dir> [--branch <name>]
+           [--negative-hours carry|refuse]
            [--existing <timesheet-repo>] [--existing-ledger <ledger-repo>]
-Standard library only (Python 3.11+).
+validate-mirror.sh needs gitsheets-axi (set SHEETS_AXI). Otherwise standard
+library only (Python 3.11+).
 """
 import argparse
 import collections
 import json
 import os
 import re
+import subprocess
 import sys
 import tomllib
 import unicodedata
-from decimal import Decimal, ROUND_HALF_EVEN, ROUND_HALF_UP
+from decimal import Decimal, ROUND_HALF_UP
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'tools'))
+HERE = os.path.dirname(os.path.abspath(__file__))
+VALIDATE = os.path.join(HERE, 'validate-mirror.sh')
+sys.path.insert(0, os.path.join(HERE, '..', '..', 'tools'))
 from draft_invoices import Rates, read_records  # noqa: E402
 
 SYSTEM = 'harvest'
@@ -98,18 +111,70 @@ def slugify(text):
     return text or 'unnamed'
 
 
-def load_sheet(root, name):
-    """All records of an export directory, in sorted path order."""
-    base = os.path.join(root, name)
-    paths = []
-    for dp, dns, fns in os.walk(base):
-        dns.sort()
-        paths.extend(os.path.join(dp, f) for f in fns if f.endswith('.toml'))
-    out = []
-    for p in sorted(paths):
-        with open(p, 'rb') as fh:
-            out.append(tomllib.load(fh))
-    return out
+class MirrorError(Exception):
+    pass
+
+
+class Mirror:
+    """A Harvest mirror read at one commit, from git objects: the working tree
+    is never read and nothing is written."""
+
+    def __init__(self, repo, ref='HEAD'):
+        self.repo = repo
+        try:
+            self.commit = self._git('rev-parse', '--verify', '--quiet', f'{ref}^{{commit}}').decode().strip()
+        except subprocess.CalledProcessError:
+            raise MirrorError(f'not a commit in the mirror: {ref}')
+        self.blobs = {}
+        for item in self._git('ls-tree', '-r', '-z', '--full-tree', self.commit).split(b'\0'):
+            if not item:
+                continue
+            meta, path = item.split(b'\t', 1)
+            _mode, kind, sha = meta.split()
+            if kind == b'blob':
+                self.blobs[path.decode()] = sha.decode()
+
+    def _git(self, *args, stdin=None):
+        return subprocess.run(['git', '-C', self.repo, *args], input=stdin, check=True,
+                              capture_output=True).stdout
+
+    def has(self, path):
+        return path in self.blobs
+
+    def read(self, paths):
+        """The contents of these files, as text, in the same order."""
+        if not paths:
+            return []
+        out = self._git('cat-file', '--batch', stdin=''.join(self.blobs[p] + '\n' for p in paths).encode())
+        texts, i = [], 0
+        for _ in paths:
+            nl = out.index(b'\n', i)
+            size = int(out[i:nl].split()[2])
+            texts.append(out[nl + 1:nl + 1 + size].decode('utf-8'))
+            i = nl + 1 + size + 1
+        return texts
+
+    def sheet(self, name):
+        """All records of a sheet, in sorted path order; [] when the mirror lacks it."""
+        cfg = f'.gitsheets/{name}.toml'
+        if cfg not in self.blobs:
+            return []
+        root = tomllib.loads(self.read([cfg])[0])['gitsheet'].get('root', '.').strip('/')
+        prefix = '' if root in ('', '.') else root + '/'
+        paths = sorted(p for p in self.blobs
+                       if p.startswith(prefix) and p.endswith('.toml') and not p.startswith('.gitsheets/'))
+        return [tomllib.loads(t) for t in self.read(paths)]
+
+
+def validate_mirror(repo, branch):
+    """Run validate-mirror.sh; refuse to go on unless every record conforms."""
+    r = subprocess.run([VALIDATE, repo] + (['--branch', branch] if branch else []),
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        sys.stderr.write(r.stdout + r.stderr)
+        sys.exit('refused: the mirror does not validate against harvestapp.com/harvest/*/v1 '
+                 f'(validate-mirror.sh exit {r.returncode}); nothing was mapped')
+    return r.stdout.splitlines()
 
 
 def origin(kind, hid):
@@ -128,12 +193,11 @@ def cents(value, counter_key):
     return int(c)
 
 
-def hours_to_seconds(hours):
-    exact = Decimal(str(hours)) * 3600
-    secs = exact.to_integral_value(rounding=ROUND_HALF_EVEN)
-    if secs != exact:
-        ISSUES['hours_not_whole_seconds'] += 1
-    return int(secs)
+def hours_to_minutes(hours):
+    """Harvest's raw decimal hours as whole minutes: hours x 60, rounded half
+    up, away from zero for negative hours. Returns (minutes, exact minutes)."""
+    exact = hours * 60
+    return int(exact.to_integral_value(rounding=ROUND_HALF_UP)), exact
 
 
 class Existing:
@@ -245,20 +309,22 @@ def invoice_keys(invoices, existing):
 def match_lines(line_idx, lines, entries):
     """Attribute a project's billed entries to its Service lines when there
     are several: group the entries by task, by person or by both, and accept
-    the first grouping whose group hours (raw or rounded) equal the lines'
-    quantities one to one. Returns {line index: [entry ids]} or None."""
+    the first grouping whose group totals equal the lines' quantities one to
+    one, comparing raw hours exactly, then minutes with the quantity in
+    minutes. rounded_hours is never used. Returns {line index: [entry ids]}
+    or None. entries are (id, task id, user id, raw hours, minutes)."""
+    measures = (lambda q: q, 3), (lambda q: (q * 60).to_integral_value(rounding=ROUND_HALF_UP), 4)
     for keyf in (lambda e: e[1], lambda e: e[2], lambda e: (e[1], e[2])):
-        for hours_i in (3, 4):
+        for to_measure, i_measure in measures:
             groups = collections.defaultdict(list)
             for e in entries:
                 groups[keyf(e)].append(e)
             if len(groups) != len(line_idx):
                 continue
-            sums = {k: sum(Decimal(str(e[hours_i])) for e in g) for k, g in groups.items()}
-            free = dict(sums)
+            free = {k: sum(Decimal(e[i_measure]) for e in g) for k, g in groups.items()}
             got = {}
             for i in line_idx:
-                q = Decimal(str(lines[i].get('quantity', 0)))
+                q = to_measure(Decimal(str(lines[i].get('quantity', 0))))
                 k = next((k for k, v in sorted(free.items(), key=lambda kv: str(kv[0])) if v == q), None)
                 if k is None:
                     break
@@ -269,7 +335,7 @@ def match_lines(line_idx, lines, entries):
     return None
 
 
-def map_invoices(positive, inv_key, src, client_key, project_key, entries_by_invoice):
+def map_invoices(positive, inv_key, mirror, client_key, project_key, entries_by_invoice):
     """Harvest invoices as ledger invoice records."""
     out, pdfs = [], []
     for r in sorted(positive, key=lambda r: r['id']):
@@ -320,7 +386,8 @@ def map_invoices(positive, inv_key, src, client_key, project_key, entries_by_inv
             'id': inv_key[r['id']],
             'number': r['number'],
             'customer': client_key.get(r['client_id']),
-            'status': 'sent',
+            # A Harvest draft was never issued; every other state was.
+            'status': 'draft' if r.get('state') == 'draft' else 'sent',
             'issued_on': r['issue_date'],
             'due_on': r['due_date'],
             'sent_on': r['sent_at'][:10] if r.get('sent_at') else None,
@@ -349,23 +416,28 @@ def map_invoices(positive, inv_key, src, client_key, project_key, entries_by_inv
         if not rec.get('customer'):
             ISSUES['invoice_customer_missing'] += 1
         out.append(rec)
-        pdf = os.path.join('invoices', r['issue_date'][:4], str(r['id']), 'invoice.pdf')
-        if os.path.exists(os.path.join(src, pdf)):
+        pdf = f"invoices/{r['issue_date'][:4]}/{r['id']}/invoice.pdf"
+        if mirror.has(pdf):
             pdfs.append((f"{rec['customer']}/{rec['id']}", pdf))
     return out, pdfs
 
 
-def main(src, out, existing_repo=None, existing_ledger=None):
+def main(repo, out, branch=None, negative_hours='carry', existing_repo=None, existing_ledger=None):
     issues = ISSUES
+    validation = validate_mirror(repo, branch)
+    try:
+        mirror = Mirror(repo, branch or 'HEAD')
+    except MirrorError as err:
+        sys.exit(f'error: {err}')
     ex = Existing(existing_repo, ('people', 'clients', 'projects', 'tasks', 'rates', 'time-entries'))
     exl = Existing(existing_ledger, ('customers', 'invoices'))
 
-    users = load_sheet(src, 'users')
-    clients = load_sheet(src, 'clients')
-    projects = load_sheet(src, 'projects')
-    tasks = load_sheet(src, 'tasks')
-    entries = load_sheet(src, 'time-entries')
-    invoices = load_sheet(src, 'invoices')
+    users = mirror.sheet('users')
+    clients = mirror.sheet('clients')
+    projects = mirror.sheet('projects')
+    tasks = mirror.sheet('tasks')
+    entries = mirror.sheet('time-entries')
+    invoices = mirror.sheet('invoices')
 
     person_key = ex.keys('people', users, 'users',
                          lambda u: u.get('slug') or slugify(f"{u.get('first_name', '')} {u.get('last_name', '')}"))
@@ -448,32 +520,52 @@ def main(src, out, existing_repo=None, existing_ledger=None):
     }) for r in tasks]
 
     out_entries = []
+    mapped = []          # the Harvest entries that were carried
+    skipped = collections.Counter()
+    skipped_x60 = collections.defaultdict(Decimal)
+    refused_negative = []
+    drift_net = drift_abs = Decimal(0)
     entries_by_invoice = collections.defaultdict(lambda: collections.defaultdict(list))
+
+    def skip(reason, e):
+        skipped[reason] += 1
+        skipped_x60[reason] += Decimal(str(e['hours'])) * 60
+
     for e in sorted(entries, key=lambda e: e['id']):
+        hours = Decimal(str(e['hours']))
+        # Only finished time is a time entry: an open timer's hours are still growing.
+        if e.get('is_running'):
+            skip('timer_running', e)
+            continue
+        if hours == 0:
+            skip('zero_hours', e)
+            continue
+        if hours < 0 and negative_hours == 'refuse':
+            skip('negative_hours_refused', e)
+            refused_negative.append(e['id'])
+            continue
         if e['user_id'] not in person_key:
-            issues['entry_person_missing'] += 1
+            skip('person_missing', e)
             continue
         if e.get('project_id') not in project_key:
-            issues['entry_project_missing'] += 1
+            skip('project_missing', e)
+            continue
+        minutes, exact = hours_to_minutes(hours)
+        if minutes == 0:
+            skip('rounds_to_zero_minutes', e)
+            continue
+        if minutes != exact:
+            issues['hours_not_whole_minutes'] += 1
+            drift_net += minutes - exact
+            drift_abs += abs(minutes - exact)
+        if hours < 0:
+            issues['negative_hours_carried_as_negative_minutes'] += 1
+        if hours > 24:
+            issues['over_24_hours'] += 1
         if e.get('task_id') not in task_key:
             issues['entry_task_missing'] += 1
         if e.get('client_id') != project_client.get(e.get('project_id')):
             issues['entry_client_differs_from_project_client'] += 1
-        hours = e['hours']
-        if hours < 0:
-            issues['negative_hours'] += 1
-        if hours == 0:
-            issues['zero_hours'] += 1
-        if hours > 24:
-            issues['over_24_hours'] += 1
-        running = bool(e.get('is_running'))
-        if running:
-            # The open run is not finished time: import what Harvest had saved
-            # before it, and say so.
-            issues['timer_running_at_export'] += 1
-            seconds = hours_to_seconds(e.get('hours_without_timer', hours))
-        else:
-            seconds = hours_to_seconds(hours)
         if e.get('is_billed') and not e.get('invoice_id'):
             issues['billed_without_invoice'] += 1
         if e.get('is_locked') and not (e.get('approval_status') == 'approved' or e.get('is_billed')):
@@ -490,16 +582,18 @@ def main(src, out, existing_repo=None, existing_ledger=None):
         eid = entry_key[e['id']]
         if e.get('invoice_id'):
             entries_by_invoice[e['invoice_id']][e.get('project_id')].append(
-                (eid, e.get('task_id'), e.get('user_id'), e['hours'], e.get('rounded_hours', e['hours'])))
+                (eid, e.get('task_id'), e.get('user_id'), hours, minutes))
+        mapped.append(e)
         out_entries.append(drop_none({
             'id': eid,
             'person': person_key[e['user_id']],
             'date': e['spent_date'],
-            'seconds': seconds,
-            'project': project_key.get(e.get('project_id')),
+            'minutes': minutes,
+            'project': project_key[e['project_id']],
             'task': task_key.get(e.get('task_id')),
             'notes': e.get('notes'),
             'billable': e.get('billable'),
+            # billed with no invoice: billed outside any invoice record (marked billed by hand).
             'billed': e.get('is_billed'),
             # The ledger invoice's id when the invoice maps; otherwise a reference to Harvest's.
             'invoice': (inv_key.get(e['invoice_id']) or origin('invoices', e['invoice_id'])) if e.get('invoice_id') else None,
@@ -508,8 +602,6 @@ def main(src, out, existing_repo=None, existing_ledger=None):
                 'approval_status': e.get('approval_status'),
                 'is_locked': e.get('is_locked'),
                 'locked_reason': e.get('locked_reason'),
-                'rounded_hours': e.get('rounded_hours'),
-                'timer_running_at_export': True if running else None,
                 'started_time': e.get('started_time'),
                 'ended_time': e.get('ended_time'),
                 'external_reference': ext_ref,
@@ -518,16 +610,24 @@ def main(src, out, existing_repo=None, existing_ledger=None):
             }),
         }))
 
-    rates = derive_rates(entries, projects, person_key, project_key, task_key, ex)
+    # Rates come only from the rates Harvest stamped on carried entries; an
+    # entry without a stamp contributes none.
+    rates = derive_rates(mapped, projects, person_key, project_key, task_key, ex)
 
     # How well the derived rates reproduce Harvest's own stamp on each entry.
     idx = Rates(rates)
     by_id = {e['id']: e for e in entries}
     for oe in out_entries:
         he = by_id[int(oe['origin'].rsplit('/', 1)[1])]
-        if not oe.get('billable') or 'billable_rate' not in he:
+        if not oe.get('billable'):
             continue
         r = idx.resolve(oe)
+        if 'billable_rate' not in he:
+            # No stamp: the mapping made no rate for it. Count whether the Rate
+            # contract would still price it from another entry's stamp.
+            issues['rate_check_unstamped_billable_priced_by_resolution' if r
+                   else 'rate_check_unstamped_billable_left_unpriced'] += 1
+            continue
         want = int((Decimal(str(he['billable_rate'])) * 100).to_integral_value(rounding=ROUND_HALF_UP))
         if r is None:
             issues['rate_check_no_rate_resolved'] += 1
@@ -539,7 +639,7 @@ def main(src, out, existing_repo=None, existing_ledger=None):
 
     customers = [drop_none({'id': client_key[r['id']], 'name': r['name'], 'origin': origin('clients', r['id'])})
                  for r in clients]
-    out_invoices, pdfs = map_invoices(positive_invoices, inv_key, src, client_key, project_key, entries_by_invoice)
+    out_invoices, pdfs = map_invoices(positive_invoices, inv_key, mirror, client_key, project_key, entries_by_invoice)
     issues['invoice_pdf_available'] += len(pdfs)
 
     sheets = [('people', people), ('clients', out_clients), ('projects', out_projects),
@@ -562,28 +662,64 @@ def main(src, out, existing_repo=None, existing_ledger=None):
         y = by_year[e['spent_date'][:4]]
         y['entries'] += 1
         y['hours'] += Decimal(str(e['hours']))
+    mapped_by_year = collections.defaultdict(lambda: {'entries': 0, 'minutes': 0, 'hours_x60': Decimal(0)})
+    minutes_of = {oe['origin']: oe['minutes'] for oe in out_entries}
+    for e in mapped:
+        y = mapped_by_year[e['spent_date'][:4]]
+        y['entries'] += 1
+        y['minutes'] += minutes_of[origin('time_entries', e['id'])]
+        y['hours_x60'] += Decimal(str(e['hours'])) * 60
+    all_x60 = sum((Decimal(str(e['hours'])) * 60 for e in entries), Decimal(0))
+    mapped_x60 = sum((v['hours_x60'] for v in mapped_by_year.values()), Decimal(0))
+    mapped_minutes = sum(oe['minutes'] for oe in out_entries)
     dropped_money = collections.Counter(k for e in entries for k in e if k in ENTRY_MONEY_FIELDS)
     report = {
+        'mirror': {'commit': mirror.commit, 'validation': validation},
         'input': {'users': len(users), 'clients': len(clients), 'projects': len(projects),
                   'tasks': len(tasks), 'time_entries': len(entries), 'invoices': len(invoices)},
         'output': counts,
+        'time_entries': {
+            'in_mirror': len(entries),
+            'mapped': len(out_entries),
+            'skipped': dict(sorted(skipped.items())),
+            'negative_hours': negative_hours,
+            'refused_negative_hours_ids': sorted(refused_negative) if negative_hours == 'refuse' else None,
+            'mirror_hours_x60_all': str(all_x60),
+            'mirror_hours_x60_mapped': str(mapped_x60),
+            'mapped_minutes': mapped_minutes,
+            'rounding_drift_net_minutes': str(drift_net),
+            'rounding_drift_abs_minutes': str(drift_abs),
+            'skipped_hours_x60': {k: str(v) for k, v in sorted(skipped_x60.items())},
+        },
         'issues': dict(sorted(issues.items())),
         'money_fields_on_entries_not_copied': dict(sorted(dropped_money.items())),
         'input_by_year': {y: {'entries': v['entries'], 'hours': str(v['hours'])}
                           for y, v in sorted(by_year.items())},
+        'mapped_by_year': {y: {'entries': v['entries'], 'minutes': v['minutes'], 'hours_x60': str(v['hours_x60'])}
+                           for y, v in sorted(mapped_by_year.items())},
     }
+    if report['time_entries']['refused_negative_hours_ids'] is None:
+        del report['time_entries']['refused_negative_hours_ids']
     with open(os.path.join(out, 'report.json'), 'w') as fh:
         json.dump(report, fh, indent=2, sort_keys=True)
         fh.write('\n')
-    json.dump({k: report[k] for k in ('input', 'output', 'issues')}, sys.stdout, indent=2, sort_keys=True)
+    summary = {k: report[k] for k in ('input', 'output', 'issues')}
+    summary['time_entries'] = {k: v for k, v in report['time_entries'].items() if k != 'refused_negative_hours_ids'}
+    json.dump(summary, sys.stdout, indent=2, sort_keys=True)
     print()
+    if refused_negative:
+        print(f'refused {len(refused_negative)} negative-hour entries (--negative-hours refuse); '
+              'their Harvest ids are in report.json', file=sys.stderr)
 
 
 if __name__ == '__main__':
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
-    ap.add_argument('export')
+    ap.add_argument('mirror', help='a Harvest mirror: a gitsheets repository')
     ap.add_argument('out')
+    ap.add_argument('--branch', help='the mirror branch to read (default: HEAD)')
+    ap.add_argument('--negative-hours', choices=('carry', 'refuse'), default='carry',
+                    help='carry negative hours as negative minutes (default), or refuse those entries and list their ids')
     ap.add_argument('--existing', help='a timesheet repository to re-import into')
     ap.add_argument('--existing-ledger', help='a ledger repository to re-import into')
     a = ap.parse_args()
-    main(a.export, a.out, a.existing, a.existing_ledger)
+    main(a.mirror, a.out, a.branch, a.negative_hours, a.existing, a.existing_ledger)

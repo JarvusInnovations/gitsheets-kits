@@ -8,6 +8,6 @@ from = 'time-entries'
 
 [gitsheet.rollup.aggregates]
 entries = { count = true }
-seconds = { sum = 'seconds' }
-billable_seconds = { sum = 'seconds', where = { billable = true } }
-seconds_by_project = { sum = 'seconds', groupBy = 'project' }
+minutes = { sum = 'minutes' }
+billable_minutes = { sum = 'minutes', where = { billable = true } }
+minutes_by_project = { sum = 'minutes', groupBy = 'project' }

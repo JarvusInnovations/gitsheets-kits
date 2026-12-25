@@ -1,13 +1,19 @@
 #!/usr/bin/env bash
-# Test: the Harvest mapping on an invented export, and a re-import after a rename.
+# Test: the Harvest mapping on an invented mirror, and a re-import after a rename.
 #
 #   mappings/harvest/tests/test_reimport.sh
-#   SHEETS_CLI="npx -y -p gitsheets@latest gitsheets" mappings/harvest/tests/test_reimport.sh
+#   SHEETS_CLI="npx -y -p gitsheets@latest gitsheets" \
+#   SHEETS_AXI="npx -y -p gitsheets-axi@latest gitsheets-axi" mappings/harvest/tests/test_reimport.sh
 #
-# 1. map and load tests/fixture: records validate, the rates reproduce every
-#    entry's rate, the invoice's entries attach to its lines
-# 2. mapping twice gives byte-identical output
-# 3. rename a project and the client in a copy of the export, map again with
+# 1. map and load tests/fixture (committed as a mirror repository): records
+#    validate, hours become whole minutes, running, zero and sub-minute
+#    entries are skipped, the rates reproduce every stamped entry's rate and
+#    invent none, the invoice's entries attach to its lines
+# 2. the invoice back-test: the mapped invoice equals Harvest's to the cent
+# 3. mapping twice gives byte-identical output
+# 4. --negative-hours refuse leaves negative entries out and lists them
+# 5. a mirror that does not validate is refused, and nothing is written
+# 6. rename a project and the client in a copy of the mirror, map again with
 #    --existing, load into the same repositories: every id and path is
 #    unchanged, the renamed records carry the new names, nothing is duplicated
 set -euo pipefail
@@ -17,29 +23,71 @@ load="$here/../load.sh"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 fail=0
+export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.invalid
+export GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.invalid
 check() { if eval "$2"; then echo "ok: $1"; else echo "FAIL: $1"; fail=1; fi; }
 ids() { ( cd "$1" && find . -path ./.git -prune -o -name '*.toml' -print | grep -v '^./.gitsheets' | sort ); }
+r() { jq -r "$1" "$work/a/report.json"; }
+ts="$work/a/repo/time-entries"
+
+cp -R "$here/fixture" "$work/mirror"
+( cd "$work/mirror" && git init -q -b main && git add -A && git commit -q -m mirror )
 
 echo "== 1. map and load"
-python3 -I "$map" "$here/fixture" "$work/a" > "$work/a.report"
+python3 -I "$map" "$work/mirror" "$work/a" > "$work/a.out"
 "$load" "$work/a" > /dev/null
 check "five sheets and the ledger loaded" "[ -f '$work/a/repo/projects/website-rebuild.toml' ] && [ -f '$work/a/ledger/invoices/acme-corporation/2026-014.toml' ]"
-check "every entry's rate reproduced" "[ \"\$(jq '.issues.rate_check_matches_snapshot' '$work/a.report')\" = 3 ]"
-check "all billed entries attached to invoice lines" \
-  "[ \"\$(jq '.issues.invoice_entries_not_attributable_to_a_line // 0' '$work/a.report')\" = 0 ]"
-check "entries name the ledger invoice" "grep -q '^invoice = \"2026-014\"' '$work/a/repo/time-entries/ana-lima/2026/03/02/harvest-5001.toml'"
-check "approval state kept as an extension" "grep -q '^approval_status = \"approved\"' '$work/a/repo/time-entries/ana-lima/2026/03/02/harvest-5001.toml'"
+check "the mirror was validated first" "[ \"\$(r '.mirror.validation[0]')\" = 'time-entries: 10 records, 10 valid, 0 invalid' ]"
+check "seven of ten entries mapped" "[ \"\$(r '.time_entries.mapped')\" = 7 ]"
+check "running timer skipped" "[ \"\$(r '.time_entries.skipped.timer_running')\" = 1 ] && [ ! -e '$ts/ana-lima/2026/03/04' ]"
+check "zero hours skipped" "[ \"\$(r '.time_entries.skipped.zero_hours')\" = 1 ]"
+check "under half a minute skipped" "[ \"\$(r '.time_entries.skipped.rounds_to_zero_minutes')\" = 1 ]"
+check "hours become minutes" "grep -qx 'minutes = 150' '$ts/ana-lima/2026/03/02/harvest-5001.toml'"
+check "half a minute rounds up" "grep -qx 'minutes = 11' '$ts/ana-lima/2026/03/05/harvest-5007.toml'"
+check "negative hours carried, half a minute away from zero" "grep -qx 'minutes = -11' '$ts/ana-lima/2026/03/05/harvest-5006.toml'"
+check "over 24 hours carried and counted" "grep -qx 'minutes = 1530' '$ts/ben-okafor/2026/03/06/harvest-5009.toml' && [ \"\$(r '.issues.over_24_hours')\" = 1 ]"
+check "minutes total equals raw hours x 60, no net drift" "[ \"\$(r '.time_entries.mapped_minutes')\" = 1995 ] && [ \"\$(r '.time_entries.rounding_drift_net_minutes')\" = '0.000' ] && [ \"\$(r '.time_entries.rounding_drift_abs_minutes')\" = '1.000' ]"
+check "rounded_hours is not carried" "! grep -rq rounded_hours '$ts'"
+check "billed by hand: billed, no invoice" "grep -qx 'billed = true' '$ts/ana-lima/2026/03/05/harvest-5007.toml' && ! grep -q '^invoice' '$ts/ana-lima/2026/03/05/harvest-5007.toml' && [ \"\$(r '.issues.billed_without_invoice')\" = 1 ]"
+check "every stamped entry's rate reproduced" "[ \"\$(r '.issues.rate_check_matches_snapshot')\" = 5 ]"
+check "no rate invented for an unstamped billable entry" "[ \"\$(r '.issues.rate_check_unstamped_billable_left_unpriced')\" = 1 ] && [ \"\$(r '.issues.rate_check_unstamped_billable_priced_by_resolution // 0')\" = 0 ]"
+check "all billed entries attached to invoice lines" "[ \"\$(r '.issues.invoice_entries_not_attributable_to_a_line // 0')\" = 0 ]"
+check "entries name the ledger invoice" "grep -q '^invoice = \"2026-014\"' '$ts/ana-lima/2026/03/02/harvest-5001.toml'"
+check "approval state kept as an extension" "grep -q '^approval_status = \"approved\"' '$ts/ana-lima/2026/03/02/harvest-5001.toml'"
+out=$("$here/../compare.sh" "$work/a")
+check "compare: rollups fresh and no drift" "grep -q '^result: fresh' <<<\"\$out\" && grep -qE '^total +10 +7 +1995(\\.0+)? +7 +1995 +0$' <<<\"\$out\""
 
-echo "== 2. deterministic"
-python3 -I "$map" "$here/fixture" "$work/b" > /dev/null
-check "same export, same output" "diff -r -x repo -x ledger '$work/a' '$work/b' >/dev/null"
+echo "== 2. invoice back-test"
+out=$(python3 -I "$here/../backtest_invoices.py" "$work/a/repo" "$work/a/ledger" --mirror "$work/mirror" --all)
+check "the mapped invoice equals Harvest's to the cent" "grep -q 'total matches to the cent: *1 (100%)' <<<\"\$out\" && grep -q 'with any mismatch: *0 (0%)' <<<\"\$out\""
+check "drafted from its time entries, exactly" "grep -q 'exact total from time x rate: *1 (100%)' <<<\"\$out\""
 
-echo "== 3. re-import after a rename"
-cp -R "$here/fixture" "$work/renamed"
+echo "== 3. deterministic"
+python3 -I "$map" "$work/mirror" "$work/b" > /dev/null
+check "same mirror, same output" "diff -r -x repo -x ledger '$work/a' '$work/b' >/dev/null"
+
+echo "== 4. --negative-hours refuse"
+python3 -I "$map" "$work/mirror" "$work/n" --negative-hours refuse > /dev/null 2>"$work/n.err"
+check "negative entry left out and listed by id" \
+  "[ \"\$(jq -c '.time_entries.refused_negative_hours_ids' '$work/n/report.json')\" = '[5006]' ] && ! grep -q 'harvest-5006' '$work/n/time-entries.jsonl'"
+check "and said so" "grep -q 'refused 1 negative-hour' '$work/n.err'"
+
+echo "== 5. an invalid mirror is refused"
+cp -R "$work/mirror" "$work/bad"
+sed -i 's/^hours = 2.5$/hours = "2.5"/' "$work/bad/time-entries/ana-lima/2026/03/02/5001.toml"
+( cd "$work/bad" && git commit -q -am broken )
+if python3 -I "$map" "$work/bad" "$work/x" > /dev/null 2>"$work/x.err"; then rc=0; else rc=$?; fi
+check "exit non-zero" "[ $rc -ne 0 ]"
+check "says why" "grep -q 'refused: the mirror does not validate' '$work/x.err'"
+check "wrote nothing" "[ ! -e '$work/x' ]"
+
+echo "== 6. re-import after a rename"
+cp -R "$work/mirror" "$work/renamed"
 sed -i 's/^name = "Website rebuild"$/name = "Website relaunch"/' "$work/renamed/projects/1/101.toml"
 sed -i 's/^name = "Acme Corporation"$/name = "Acme Holdings"/' "$work/renamed/clients/1.toml"
+( cd "$work/renamed" && git commit -q -am renamed )
 before_ts=$(ids "$work/a/repo"); before_l=$(ids "$work/a/ledger")
-python3 -I "$map" "$work/renamed" "$work/a" --existing "$work/a/repo" --existing-ledger "$work/a/ledger" > "$work/c.report"
+python3 -I "$map" "$work/renamed" "$work/a" --existing "$work/a/repo" --existing-ledger "$work/a/ledger" > /dev/null
 "$load" "$work/a" > /dev/null
 check "no timesheet record moved or was added" "[ \"\$(ids '$work/a/repo')\" = \"\$before_ts\" ]"
 check "no ledger record moved or was added" "[ \"\$(ids '$work/a/ledger')\" = \"\$before_l\" ]"
@@ -48,8 +96,8 @@ check "renamed project kept its id, with the new name" \
 check "renamed client kept its id, with the new name" \
   "grep -q '^name = \"Acme Holdings\"' '$work/a/repo/clients/acme-corporation.toml'"
 check "time entries still point at the same project" \
-  "grep -q '^project = \"website-rebuild\"' '$work/a/repo/time-entries/ana-lima/2026/03/02/harvest-5001.toml'"
-check "existing ids were reused, not derived" "[ \"\$(jq '.issues.projects_kept_existing_id' '$work/c.report')\" = 2 ]"
+  "grep -q '^project = \"website-rebuild\"' '$ts/ana-lima/2026/03/02/harvest-5001.toml'"
+check "existing ids were reused, not derived" "[ \"\$(r '.issues.projects_kept_existing_id')\" = 2 ]"
 
 if [ "$fail" -eq 0 ]; then echo "== all tests passed"; else echo "== FAILED"; fi
 exit "$fail"

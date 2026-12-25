@@ -1,43 +1,48 @@
 #!/usr/bin/env python3
-"""Back-test: can the invoices Harvest issued be drafted from time and rates alone?
+"""Back-test the mapped invoices against Harvest's, and against time and rates.
 
 Reads an imported timesheet repository and ledger repository (load.sh output)
-and, for one or more months, compares the invoices actually issued with what
-tools/draft_invoices.py drafts from the time entries and rates. Prints counts
-and shares only: no names, no amounts.
+and prints counts and shares only: no names, no amounts.
 
     python3 -I mappings/harvest/backtest_invoices.py <out-dir>/repo <out-dir>/ledger \
-        --month 2026-01 [--month 2025-12 ...]
+        [--mirror <mirror-repo> [--branch <name>]] [--all | --month 2026-01 ...]
 
-Which real invoices are "for a month": every invoice that bills a billable
-time entry dated in the month, plus every invoice whose period overlaps the
-month.
+1. Fidelity (with --mirror): every ledger invoice is compared with the Harvest
+   invoice it came from (by origin), read from the mirror. Its total must equal
+   Harvest's amount to the cent, and each line's quantity, unit price and
+   amount must be what Harvest froze, never recomputed from time. Each
+   mismatch class is counted, and so are Harvest invoices that did not map.
 
-For each real invoice it drafts from exactly the time entries Harvest billed on
-it (each entry names its invoice), with every combination of grouping (project,
-project-task, person, entry, all) and per-entry rounding (none, or up to 6, 15 or
-30 minutes), and classifies it:
+2. Drafting from time (with --all, or per --month): for each real invoice it
+   drafts from exactly the time entries Harvest billed on it (each entry names
+   its invoice), with every combination of grouping (project, project-task,
+   person, entry, all) and per-entry rounding (none, or up to 6, 15 or 30
+   minutes), and classifies it:
 
-- exact: some variant's total equals the real total
-- hours match, amount differs: the billed hours equal the real invoice's hour
-  lines, but no variant's total matches; the reasons found are counted
-- hours differ: billed hours and invoiced hours disagree
-- not from time: no time entry names the invoice (fixed fees, retainers,
-  expenses, products)
+   - exact: some variant's total equals the real total
+   - hours match, amount differs: the billed minutes equal the real invoice's
+     hour lines, but no variant's total matches; the reasons found are counted
+   - hours differ: billed minutes and invoiced hours disagree
+   - not from time: no time entry names the invoice (fixed fees, retainers,
+     expenses, products)
 
-It also runs the blind test a producer would face: draft each customer's
-month from all of its billable time, and compare with the real invoices for
-that customer and month.
+   --all classifies every invoice once. --month takes the invoices that bill a
+   billable entry dated in the month or whose period overlaps it, and also
+   runs the blind test a producer would face: draft each customer's month from
+   all of its billable time and compare with the real invoices.
 """
 import argparse
 import collections
 import json
 import os
 import sys
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'tools'))
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, '..', '..', 'tools'))
+sys.path.insert(0, HERE)
 from draft_invoices import GROUPS, draft, load_timesheet, read_records  # noqa: E402
+from harvest_to_timesheet import Mirror, MirrorError  # noqa: E402
 
 ROUNDINGS = (0, 6, 15, 30)
 
@@ -54,13 +59,174 @@ def pct(n, d):
     return f'{n} ({100 * n / d:.0f}%)' if d else f'{n}'
 
 
+def cents(value):
+    """Harvest's decimal amount in cents, and whether it was whole cents."""
+    exact = Decimal(str(value)) * 100
+    c = exact.to_integral_value(rounding=ROUND_HALF_UP)
+    return int(c), c == exact
+
+
+def fidelity(invoices, mirror):
+    """Compare every ledger invoice with the Harvest invoice it came from."""
+    c = collections.Counter()
+    vendor = {f"harvest:invoices/{r['id']}": r for r in mirror.sheet('invoices')}
+    mapped = {r['origin']: r for r in invoices.values() if str(r.get('origin', '')).startswith('harvest:invoices/')}
+    c['vendor_invoices'] = len(vendor)
+    c['mapped_invoices'] = len(mapped)
+    for org, v in vendor.items():
+        if org not in mapped:
+            c['not_mapped:' + ('negative total (a credit)' if Decimal(str(v['amount'])) < 0 else
+                               'no lines' if not v.get('line_items') else 'other')] += 1
+    for org, r in sorted(mapped.items()):
+        v = vendor.get(org)
+        if v is None:
+            c['mismatch:no Harvest invoice with this origin'] += 1
+            continue
+        c['compared'] += 1
+        classes = set()
+        total, _ = cents(v['amount'])
+        if r['total'] == total:
+            c['total_matches_to_the_cent'] += 1
+        else:
+            classes.add('total differs')
+        if r['subtotal'] + r['tax'] != r['total']:
+            classes.add('subtotal plus tax differs from total')
+        tax = cents(v.get('tax_amount', 0))[0] + cents(v.get('tax2_amount', 0))[0]
+        if r['tax'] != tax:
+            classes.add('tax differs')
+        lines = [l for l in r['lines'] if l.get('x_harvest_kind') != 'Discount' or 'quantity' in l]
+        items = v.get('line_items', [])
+        if len(lines) != len(items):
+            classes.add('line count differs')
+        for l, li in zip(lines, items):
+            if Decimal(str(l.get('quantity', 0))) != Decimal(str(li['quantity'])):
+                classes.add('line quantity differs')
+            unit, whole = cents(li['unit_price'])
+            if not whole:
+                classes.add('line unit price has fractions of a cent (kept rounded; amount exact)')
+            elif l.get('unit_amount') != unit:
+                classes.add('line unit price differs')
+            if l['amount'] != cents(li['amount'])[0]:
+                classes.add('line amount differs')
+        if classes:
+            c['with_a_mismatch'] += 1
+        for k in classes:
+            c['mismatch:' + k] += 1
+    return c
+
+
+def classify(ts, invoices, by_invoice, iid, c, variant_hits):
+    """Draft one real invoice from the entries Harvest billed on it; count its class."""
+    r = invoices[iid]
+    es = by_invoice.get(iid, [])
+    kinds = {l.get('x_harvest_kind', '') for l in r['lines']}
+    if not es:
+        c['not_from_time'] += 1
+        for k in sorted(kinds):
+            c[f'not_from_time_has_line_kind:{k}'] += 1
+        return
+    d_lo, d_hi = min(e['date'] for e in es), max(e['date'] for e in es)
+    matched = None
+    for rnd in ROUNDINGS:
+        for g in GROUPS:
+            drafts, _ = draft(dict(ts, entries=es), d_lo, d_hi, group=g, round_up_minutes=rnd,
+                              include_billed=True)
+            if sum(dr['total'] for dr in drafts) == r['total']:
+                matched = (rnd, g)
+                break
+        if matched:
+            break
+    if matched:
+        c['exact'] += 1
+        variant_hits[f'round_up_{matched[0]}m/{matched[1]}'] += 1
+        return
+    hour_lines = [l for l in r['lines'] if l.get('unit') == 'hour']
+    real_hours = sum(Decimal(str(l.get('quantity', 0))) for l in hour_lines)
+    hours_by_round = {}
+    for rnd in ROUNDINGS:
+        mins = 0
+        for e in es:
+            m = e['minutes']
+            if rnd and m > 0:
+                m = -(-m // rnd) * rnd
+            mins += m
+        hours_by_round[rnd] = Decimal(mins) / 60
+    tol = Decimal('0.01') * max(1, len(hour_lines))
+    if any(abs(h - real_hours) <= tol for h in hours_by_round.values()):
+        c['hours_match_amount_differs'] += 1
+        reasons = []
+        if kinds - {'Service'}:
+            reasons.append('other line kinds on the invoice (' + ', '.join(sorted(kinds - {'Service'})) + ')')
+        if any(l['amount'] < 0 for l in r['lines']):
+            reasons.append('negative line (discount or drawdown)')
+        rates_used = {l.get('unit_amount') for l in hour_lines}
+        drafted_rates = set()
+        for e in es:
+            rr = ts['rate_index'].resolve(e)
+            if rr:
+                drafted_rates.add(rr['amount'])
+        if rates_used - drafted_rates:
+            reasons.append('a line rate no time entry was priced at (manual rate)')
+        if r.get('tax'):
+            reasons.append('tax')
+        if not reasons:
+            reasons.append('none found (line rounding or edited quantities)')
+        for x in reasons:
+            c[f'hours_match_reason:{x}'] += 1
+    else:
+        c['hours_differ'] += 1
+        if kinds - {'Service'}:
+            c['hours_differ_with_other_line_kinds'] += 1
+        if real_hours == 0:
+            c['hours_differ_invoice_has_no_hour_lines'] += 1
+
+
+def policy_hits(ts, invoices, by_invoice, real, c):
+    """Exact matches under one rounding policy applied to every invoice."""
+    for rnd in ROUNDINGS:
+        hits = 0
+        for iid in real:
+            es = by_invoice.get(iid, [])
+            if not es:
+                continue
+            drafts, _ = draft(dict(ts, entries=es), '0000-01-01', '9999-12-31', group='project',
+                              round_up_minutes=rnd, include_billed=True)
+            hits += sum(d['total'] for d in drafts) == invoices[iid]['total']
+        c[f'policy_round_up_{rnd}m_exact'] = hits
+
+
+def print_drafting(label, c, variant_hits, blind=True):
+    n = c['real_invoices']
+    print(f'== {label}: {n} real invoices' + (f' ({c["found_by_time_entries"]} found by their time entries, '
+                                               f'{c["found_by_period_only"]} by period only)' if blind else ''))
+    print(f'  exact total from time x rate:      {pct(c["exact"], n)}')
+    print(f'  hours match, amount differs:       {pct(c["hours_match_amount_differs"], n)}')
+    print(f'  hours differ:                      {pct(c["hours_differ"], n)}')
+    print(f'  not from time at all:              {pct(c["not_from_time"], n)}')
+    for k, v in sorted(c.items()):
+        if ':' in k:
+            print(f'    {k}: {v}')
+    if variant_hits:
+        print('  exact matches by variant: ' + ', '.join(f'{k} {v}' for k, v in sorted(variant_hits.items())))
+    print('  one rounding policy for every invoice, exact: '
+          + ', '.join(f'up to {r}m {c[f"policy_round_up_{r}m_exact"]}' for r in ROUNDINGS))
+    if blind:
+        print(f'  blind test ({c["blind_customers"]} customers), totals matching: '
+              + ', '.join(f'up to {r}m {c[f"blind_round_up_{r}m_customer_total_matches"]}' for r in ROUNDINGS))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('timesheet')
     ap.add_argument('ledger')
-    ap.add_argument('--month', action='append', required=True)
+    ap.add_argument('--mirror', help='the Harvest mirror the import came from, for the fidelity check')
+    ap.add_argument('--branch', help='the mirror branch (default HEAD)')
+    ap.add_argument('--all', action='store_true', help='classify every invoice once')
+    ap.add_argument('--month', action='append', default=[])
     ap.add_argument('--json-out')
     a = ap.parse_args()
+    if not (a.mirror or a.all or a.month):
+        ap.error('give --mirror, --all or at least one --month')
 
     ts = load_timesheet(a.timesheet)
     invoices = {r['id']: r for r in read_records(a.ledger, 'invoices')}
@@ -70,6 +236,32 @@ def main():
             by_invoice[e['invoice']].append(e)
 
     results = {}
+    if a.mirror:
+        try:
+            mirror = Mirror(a.mirror, a.branch or 'HEAD')
+        except MirrorError as err:
+            sys.exit(f'error: {err}')
+        c = fidelity(invoices, mirror)
+        results['fidelity'] = dict(sorted(c.items()))
+        print(f'== fidelity: {c["compared"]} mapped invoices compared with Harvest\'s '
+              f'({c["vendor_invoices"]} in the mirror)')
+        print(f'  total matches to the cent:         {pct(c["total_matches_to_the_cent"], c["compared"])}')
+        print(f'  with any mismatch:                 {pct(c["with_a_mismatch"], c["compared"])}')
+        for k, v in sorted(c.items()):
+            if ':' in k:
+                print(f'    {k}: {v}')
+
+    if a.all:
+        c = collections.Counter()
+        variant_hits = collections.Counter()
+        real = sorted(invoices)
+        c['real_invoices'] = len(real)
+        for iid in real:
+            classify(ts, invoices, by_invoice, iid, c, variant_hits)
+        policy_hits(ts, invoices, by_invoice, real, c)
+        results['all'] = {'counts': dict(sorted(c.items())), 'exact_by_variant': dict(sorted(variant_hits.items()))}
+        print_drafting('every invoice', c, variant_hits, blind=False)
+
     for month in a.month:
         lo, hi = month_bounds(month)
         month_entries = [e for e in ts['entries'] if lo <= e['date'] <= hi and e.get('billable')]
@@ -83,76 +275,14 @@ def main():
         c['found_by_period_only'] = len(by_period - referenced)
         variant_hits = collections.Counter()
         for iid in real:
-            r = invoices[iid]
-            es = by_invoice.get(iid, [])
-            kinds = {l.get('x_harvest_kind', '') for l in r['lines']}
-            if not es:
-                c['not_from_time'] += 1
-                for k in sorted(kinds):
-                    c[f'not_from_time_has_line_kind:{k}'] += 1
-                continue
-            d_lo, d_hi = min(e['date'] for e in es), max(e['date'] for e in es)
-            matched = None
-            for rnd in ROUNDINGS:
-                for g in GROUPS:
-                    drafts, _ = draft(dict(ts, entries=es), d_lo, d_hi, group=g, round_up_minutes=rnd,
-                                      include_billed=True)
-                    total = sum(dr['total'] for dr in drafts)
-                    if total == r['total']:
-                        matched = (rnd, g)
-                        break
-                if matched:
-                    break
-            if matched:
-                c['exact'] += 1
-                variant_hits[f'round_up_{matched[0]}m/{matched[1]}'] += 1
-                continue
-            hour_lines = [l for l in r['lines'] if l.get('unit') == 'hour']
-            real_hours = sum(Decimal(str(l.get('quantity', 0))) for l in hour_lines)
-            hours_by_round = {}
-            for rnd in ROUNDINGS:
-                secs = 0
-                for e in es:
-                    s = e['seconds']
-                    if rnd and s > 0:
-                        step = rnd * 60
-                        s = -(-s // step) * step
-                    secs += s
-                hours_by_round[rnd] = Decimal(secs) / 3600
-            tol = Decimal('0.01') * max(1, len(hour_lines))
-            if any(abs(h - real_hours) <= tol for h in hours_by_round.values()):
-                c['hours_match_amount_differs'] += 1
-                reasons = []
-                if kinds - {'Service'}:
-                    reasons.append('other line kinds on the invoice (' + ', '.join(sorted(kinds - {'Service'})) + ')')
-                if any(l['amount'] < 0 for l in r['lines']):
-                    reasons.append('negative line (discount or drawdown)')
-                rates_used = {l.get('unit_amount') for l in hour_lines}
-                drafted_rates = set()
-                for e in es:
-                    rr = ts['rate_index'].resolve(e)
-                    if rr:
-                        drafted_rates.add(rr['amount'])
-                if rates_used - drafted_rates:
-                    reasons.append('a line rate no time entry was priced at (manual rate)')
-                if r.get('tax'):
-                    reasons.append('tax')
-                if not reasons:
-                    reasons.append('none found (line rounding or edited quantities)')
-                for x in reasons:
-                    c[f'hours_match_reason:{x}'] += 1
-            else:
-                c['hours_differ'] += 1
-                if kinds - {'Service'}:
-                    c['hours_differ_with_other_line_kinds'] += 1
-                if real_hours == 0:
-                    c['hours_differ_invoice_has_no_hour_lines'] += 1
+            classify(ts, invoices, by_invoice, iid, c, variant_hits)
 
         # Blind test: one draft per customer for the month, from all billable
         # time, under each rounding policy.
         real_by_customer = collections.defaultdict(int)
         for iid in real:
             real_by_customer[invoices[iid]['customer']] += invoices[iid]['total']
+        customers = set(real_by_customer)
         for rnd in ROUNDINGS:
             drafts, skipped = draft(dict(ts, entries=month_entries), lo, hi, group='project-task',
                                     round_up_minutes=rnd, include_billed=True)
@@ -163,35 +293,9 @@ def main():
                 1 for k in customers if real_by_customer.get(k) == drafted_by_customer.get(k))
         c['blind_customers_with_time_but_no_invoice'] = sum(1 for k in customers if k not in real_by_customer)
         c['blind_customers_invoiced_without_time'] = sum(1 for k in customers if k not in drafted_by_customer)
-        # Exact matches under one rounding policy applied to every invoice.
-        for rnd in ROUNDINGS:
-            hits = 0
-            for iid in real:
-                es = by_invoice.get(iid, [])
-                if not es:
-                    continue
-                drafts, _ = draft(dict(ts, entries=es), '0000-01-01', '9999-12-31', group='project',
-                                  round_up_minutes=rnd, include_billed=True)
-                hits += sum(d['total'] for d in drafts) == invoices[iid]['total']
-            c[f'policy_round_up_{rnd}m_exact'] = hits
+        policy_hits(ts, invoices, by_invoice, real, c)
         results[month] = {'counts': dict(sorted(c.items())), 'exact_by_variant': dict(sorted(variant_hits.items()))}
-
-        n = c['real_invoices']
-        print(f'== {month}: {n} real invoices ({c["found_by_time_entries"]} found by their time entries, '
-              f'{c["found_by_period_only"]} by period only)')
-        print(f'  exact total from time x rate:      {pct(c["exact"], n)}')
-        print(f'  hours match, amount differs:       {pct(c["hours_match_amount_differs"], n)}')
-        print(f'  hours differ:                      {pct(c["hours_differ"], n)}')
-        print(f'  not from time at all:              {pct(c["not_from_time"], n)}')
-        for k, v in sorted(c.items()):
-            if ':' in k:
-                print(f'    {k}: {v}')
-        if variant_hits:
-            print('  exact matches by variant: ' + ', '.join(f'{k} {v}' for k, v in sorted(variant_hits.items())))
-        print('  one rounding policy for every invoice, exact: '
-              + ', '.join(f'up to {r}m {c[f"policy_round_up_{r}m_exact"]}' for r in ROUNDINGS))
-        print(f'  blind test ({c["blind_customers"]} customers), totals matching: '
-              + ', '.join(f'up to {r}m {c[f"blind_round_up_{r}m_customer_total_matches"]}' for r in ROUNDINGS))
+        print_drafting(month, c, variant_hits)
 
     if a.json_out:
         with open(a.json_out, 'w') as fh:

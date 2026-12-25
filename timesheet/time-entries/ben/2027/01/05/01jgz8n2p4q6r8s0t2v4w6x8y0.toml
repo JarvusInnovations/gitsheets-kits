@@ -1,9 +1,9 @@
 billable = false
 date = "2027-01-05"
 id = "01jgz8n2p4q6r8s0t2v4w6x8y0"
+minutes = 60
 notes = "Expense reports"
 person = "ben"
 project = "internal"
-seconds = 3600
 task = "admin"
 x_example_cost_center = "operations"
