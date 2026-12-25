@@ -93,7 +93,7 @@ The `origin` path is Harvest's own API resource name, so `harvest:time_entries/1
 | `is_explicitly_locked` | Nowhere: one value throughout |
 | `task_assignment_*`, `user_assignment_*` | The export: assignments are out of scope |
 
-**No Day records are made.** Harvest has no fact that says a day is complete, so the mapping never invents one.
+**No done-through records are made.** Harvest has no fact that says a person's time is finished up to a date (approval and locks are not that), so the mapping never invents one.
 
 ## People, clients, projects and tasks
 

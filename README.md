@@ -18,8 +18,8 @@ There are two kits:
 | `ledger/` | An example ledger repository holding one invoice drafted from the timesheet. |
 | `mappings/harvest/` | How Harvest data maps into these formats, the scripts that do it, and a back-test. |
 | `scripts/validate.sh` | Checks both examples with gitsheets, and shows that bad records are refused. |
-| `tools/` | A reference invoice producer, the accept step, and scripts that rebuild the contracts and examples. |
-| `tests/` | Shows a markdown sheet implementing the time-entry contract. |
+| `tools/` | A reference invoice producer, the accept step, the done-through check, and scripts that rebuild the contracts and examples. |
+| `tests/` | Tests for the done-through check, and a markdown sheet implementing the time-entry contract. |
 
 ## The Timesheet format in plain language
 
@@ -32,7 +32,7 @@ A timesheet is made of these records. Each record is one small text file.
 | **Client** | An organisation the work is for. | `id`, `name` | `active`, `origin` |
 | **Project** | A body of work time is recorded against. | `id`, `name` | `client`, `code`, `billable`, `starts_on`, `ends_on`, `active`, `origin` |
 | **Task** | A kind of work, such as Design or Meetings. | `id`, `name` | `project`, `billable`, `active`, `origin` |
-| **Day** (optional) | A person's statement that one of their days is complete. | `person`, `date`, `done` | `note`, `done_at`, `done_by`, `origin` |
+| **Done through** (optional) | The date up to which one person's time is finished. | `person`, `through` | `updated_at`, `origin` |
 | **Rate** | What an hour of billable time is charged at. | `id`, `amount`, `currency` | `project`, `task`, `person`, `starts_on`, `ends_on`, `notes`, `origin` |
 
 Here is a time entry. Ana spent three hours on design for the website rebuild on 4 January 2027, and it has been billed on invoice 2027-001:
@@ -72,37 +72,37 @@ task = "design"
 
 **Tasks can be shared or belong to one project.** A task with no `project` can be used on any project. A task with a `project` belongs to that project only.
 
-### Days
+### Done through
 
-An entry can say how much time was spent, but not that a day is finished. A **Day** record says that, beside the entries:
+An entry can say how much time was spent, but not that time is finished. One small record per person says that:
 
 ```toml
-# days/ben/2027/01/08.toml
-date = "2027-01-08"
-done = true
-done_at = "2027-01-08T08:00:00+00:00"
-done_by = "timesheet-bot"
-note = "Day off"
-person = "ben"
+# done-through/ana.toml
+person = "ana"
+through = "2027-01-05"
+updated_at = "2027-01-06T09:10:00-05:00"
 ```
 
-- A day has no id of its own. It is the person and the date, filed at `days/<person>/<YYYY>/<MM>/<DD>.toml`.
-- A day with no Day record is "not stated". That is never an error and never means done.
-- A day with no entries can be done, such as a day off.
-- `done_by` is a person id when a person marked it, otherwise the name of the tool or agent.
-- Done is not an approval and starts no review. Marking a day done changes no entry. The contract does not stop an entry being added to a done day afterwards; an app may warn.
+- **Every day up to and including `through` is finished** for that person. That includes days with no entries, which count as zero hours.
+- **With no record, nothing is stated as finished.** That is never an error.
+- **It is its own sheet**, `done-through/<person>.toml`, not a field on the person record. The person record is written by an administrator and shared with other apps, while this date is moved by the person, or their agent, every week. Review rules and code owners work per file, so the two need different files.
 
-**A week, a month or any period is made of days:** it is complete when each of its days is done. Week and period tools read and write Day records, so they need no wrapper record of their own. To find which of Ana's days in the week of 4 January are still open, list the days she marked done and take them away from the seven dates:
+**Rules a tool enforces.** JSON Schema checks one record at a time, so these are checked by `tools/check_done_through.py`, between two commits or against the working tree. Run it in CI:
+
+1. `through` only moves forward.
+2. No time entry dated on or before a person's `through` is added, changed or removed. The exceptions are a correcting entry (one with `corrects`), and the billing fields `billed` and `invoice`, which accepting an invoice sets.
+3. A period is complete for a person when their `through` is on or after its last day.
 
 ```console
-$ gitsheets-axi query days --filter person=ana --filter done=true \
-    --filter 'date>=2027-01-04' --filter 'date<=2027-01-10' --ndjson-out=done.ndjson
-$ jq -r .date done.ndjson
-2027-01-04
-2027-01-05
+$ python3 -I tools/check_done_through.py <repo> --from origin/main     # working tree against main
 ```
 
-So 6 to 10 January are open. The `days-monthly` rollup keeps the same answer per person per month: `done_days` counts the days, and `done_dates` lists them.
+**What you can build on it:**
+
+- **Submit through a date.** A person finishes their time up to any day, not only a week's end, by moving `through` forward in the same change as their last entries. A week is a shortcut: submit through Friday or Sunday.
+- **Month close.** A month is closed when everyone's `through` is on or after its last day.
+- **Invoice runs.** A producer can refuse a period someone has not finished: `tools/draft_invoices.py --require-done-through`.
+- **Review, where you want it,** is a pull request that moves `through`, with branch protection and code owners on `done-through/`. No status field is needed.
 
 ### Rates
 
@@ -174,7 +174,7 @@ Its settings (`timesheet/.gitsheets/week-approvals.toml`) have their own schema 
 - Running timers: a timer app keeps its own state
 - Who may see or edit what (permissions)
 - Which people and tasks are allowed on which project (assignments)
-- Locked periods ("everything before 1 March is closed"): mark days done, or treat it as an app setting
+- Time off (leave). It is a different kind of fact from time worked, and will get its own contract later (person, date range, kind). Until then an organisation may keep logging it to a project of its own, as many trackers have it do.
 - Rounding: store the real time, and round when you invoice (`tools/draft_invoices.py --round-up-minutes 30`)
 - Budgets, cost rates and fixed fees
 
@@ -231,7 +231,7 @@ This needs `gitsheets-axi`. The checks that refuse records naming something that
 SHEETS_AXI="npx -y -p gitsheets-axi@latest gitsheets-axi" scripts/validate.sh
 ```
 
-To start your own timesheet, copy `timesheet/.gitsheets/` into a new git repository, delete the sheets you do not want (`week-approvals`, `days`), and add records with `gitsheets upsert` or `gitsheets-axi upsert`.
+To start your own timesheet, copy `timesheet/.gitsheets/` into a new git repository, delete the sheets you do not want (`week-approvals`, `done-through`), and add records with `gitsheets upsert` or `gitsheets-axi upsert`.
 
 ## Contract names
 
@@ -242,7 +242,7 @@ To start your own timesheet, copy `timesheet/.gitsheets/` into a new git reposit
 | Client | `gitsheets.io/timesheet/client/v1` |
 | Project | `gitsheets.io/timesheet/project/v1` |
 | Task | `gitsheets.io/timesheet/task/v1` |
-| Day | `gitsheets.io/timesheet/day/v1` |
+| Done through | `gitsheets.io/timesheet/done-through/v1` |
 | Rate | `gitsheets.io/timesheet/rate/v1` |
 | Invoice | `gitsheets.io/ledger/invoice/v1` |
 
