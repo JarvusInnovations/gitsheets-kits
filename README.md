@@ -27,7 +27,7 @@ A timesheet is made of these records. Each record is one small text file.
 
 | Record | What it is | Must have | May have |
 | --- | --- | --- | --- |
-| **Time entry** | One finished block of time one person spent on one day. | `id`, `person`, `date`, `seconds` | `project`, `task`, `notes`, `billable`, `start`, `end`, `tags`, `billed`, `invoice`, `corrects`, `origin` |
+| **Time entry** | One finished block of time one person spent on one day, on one project. | `id`, `person`, `date`, `minutes`, `project` | `task`, `notes`, `billable`, `start`, `end`, `tags`, `billed`, `invoice`, `corrects`, `origin` |
 | **Person** | Someone who records time. | `id`, `name` | `email`, `timezone`, `active`, `origin` |
 | **Client** | An organisation the work is for. | `id`, `name` | `active`, `origin` |
 | **Project** | A body of work time is recorded against. | `id`, `name` | `client`, `code`, `billable`, `starts_on`, `ends_on`, `active`, `origin` |
@@ -46,17 +46,19 @@ invoice = "2027-001"
 notes = "Homepage layout, second round"
 person = "ana"
 project = "acme-website-rebuild"
-seconds = 10800
+minutes = 180
 task = "design"
 ```
 
 ### How each part works
 
-**Time is counted in seconds.** One hour is `3600`, a quarter hour is `900`. Seconds are the smallest unit that holds every tracker's figures exactly: Harvest keeps hundredths of an hour (36 seconds each), and others keep whole minutes or seconds. Whole numbers also add up exactly. Apps show hours; the file keeps seconds.
+**Time is counted in whole minutes.** One hour is `60`, a quarter hour is `15`. Whole numbers add up exactly. Apps show hours; the file keeps minutes. An importer from a tracker that keeps finer figures rounds each entry to the nearest minute (Harvest's hundredths of an hour are 36 seconds each) and reports how far its totals moved.
 
-**Every entry is finished.** `seconds` is always there. A timer app keeps its own state while the clock runs and writes an entry when it stops.
+**Every entry names a project.** `project` is required, so all time can be totalled by project. `task` is optional.
 
-**Start and end times are optional.** Many people enter "2 hours on Tuesday", so `seconds` is what counts. An app that knows when the work began and stopped can add `start` and `end`, with the time zone offset: `2027-01-05T22:30:00-05:00`. `seconds` can be less than end minus start, to leave out breaks. `end` needs a `start`. A `start` on its own only says when the work began.
+**Every entry is finished.** `minutes` is always there and is never zero. A running timer is not an entry: the timer app keeps its own state while the clock runs and writes the entry when it stops.
+
+**Start and end times are optional.** Many people enter "2 hours on Tuesday", so `minutes` is what counts. An app that knows when the work began and stopped can add `start` and `end`, with the time zone offset: `2027-01-05T22:30:00-05:00`. `minutes` can be less than end minus start, to leave out breaks. `end` needs a `start`. A `start` on its own only says when the work began.
 
 **The date is the person's own day.** `date` is the day the time counts toward, in the person's local time. Work that runs past midnight counts toward the day it started. Time entries are filed by person and date, for example `time-entries/ana/2027/01/04/<id>.toml`, so each person's week is one folder.
 
@@ -64,7 +66,7 @@ task = "design"
 
 **Billable is a yes or no.** `billable = true` means this time may be charged to a client. What it is charged at lives in Rate records, never on the entry.
 
-**Billed time is not edited.** `billed = true` marks time that is on an invoice, and `invoice` names the invoice. An entry that is billed should not be edited. To fix one, add a new entry with negative `seconds` and `corrects` set to the id of the entry it fixes. `corrects` is recommended but not required, because time imported from elsewhere may carry corrections with no link.
+**Billed time is not edited.** `billed = true` marks time that has been billed. With `invoice`, it was billed on that invoice. Without `invoice`, it was billed outside any invoice record, for example marked billed by hand in the tracker it came from. `invoice` is only ever set together with `billed = true`. An entry that is billed should not be edited. To fix one, add a new entry with negative `minutes` and `corrects` set to the id of the entry it fixes. Negative minutes are only for corrections like this. `corrects` is recommended but not required, because time imported from elsewhere may carry corrections with no link.
 
 **Identity.** Every record has an `id` that never changes and is never reused. People, clients, projects and tasks use short readable ids (`ana`, `acme-website-rebuild`). Time entries use a generated id, normally a lowercase [ULID](https://github.com/ulid/spec). Time entries name their person, project and task by those ids, and gitsheets refuses an entry that names a record that does not exist.
 
@@ -83,7 +85,7 @@ through = "2027-01-05"
 updated_at = "2027-01-06T09:10:00-05:00"
 ```
 
-- **Every day up to and including `through` is finished** for that person. That includes days with no entries, which count as zero hours.
+- **Every day up to and including `through` is finished** for that person. That includes days with no entries, which count as no time.
 - **With no record, nothing is stated as finished.** That is never an error.
 - **It is its own sheet**, `done-through/<person>.toml`, not a field on the person record. The person record is written by an administrator and shared with other apps, while this date is moved by the person, or their agent, every week. Review rules and code owners work per file, so the two need different files.
 
@@ -138,7 +140,7 @@ Within one scope, the rate with the latest `starts_on` wins. Two rates with the 
 
 ### Adding your own fields
 
-The contract is a minimum. Your records may carry any other fields you need, and gitsheets keeps them. Rules that only matter to you, such as "every entry must have a project", go in your own sheet settings, not in the contract.
+The contract is a minimum. Your records may carry any other fields you need, and gitsheets keeps them. Rules that only matter to you, such as "every entry must have a task", go in your own sheet settings, not in the contract.
 
 **Name your own fields with an `x_` prefix**, so that a later version of the contract can never use the same name for something else. Use `x_<your-name>_<field>` for one field, or an `[x_<your-name>]` group for several:
 
@@ -148,7 +150,7 @@ x_acme_detail = "https://example.org/acme/website/pull/42"   # a link to the ful
 
 [x_harvest]                         # what an import kept from its source
 created_at = "2026-12-14T17:02:11Z"
-rounded_hours = 1.5
+approval_status = "approved"
 ```
 
 A private work log belongs in your own field, never in `notes`, which may be shown to the client. If you want long, formatted detail, a sheet can be stored as markdown with your field as the body (`[gitsheet.format] type = 'markdown'`, `body = 'x_acme_detail'`). That is not the default, but it still follows the contract: `tests/test_markdown_sheet.sh` shows a markdown sheet passing every check.
@@ -171,11 +173,11 @@ Its settings (`timesheet/.gitsheets/week-approvals.toml`) have their own schema 
 ### What is deliberately not in v1
 
 - Approval and review (see above)
-- Running timers: a timer app keeps its own state
+- Running timers: an entry is finished time, and a timer app keeps its own state until it writes one
 - Who may see or edit what (permissions)
 - Which people and tasks are allowed on which project (assignments)
 - Time off (leave). It is a different kind of fact from time worked, and will get its own contract later (person, date range, kind). Until then an organisation may keep logging it to a project of its own, as many trackers have it do.
-- Rounding: store the real time, and round when you invoice (`tools/draft_invoices.py --round-up-minutes 30`)
+- Rounding for billing: store the real minutes, and round when you invoice (`tools/draft_invoices.py --round-up-minutes 30`)
 - Budgets, cost rates and fixed fees
 
 ## Invoices
@@ -206,7 +208,7 @@ $ python3 -I tools/accept_invoice.py timesheet/ invoice.json \
     | gitsheets upsert time-entries - --message "accept invoice 2027-001"
 ```
 
-**Drafting an invoice from time.** `tools/draft_invoices.py` is a small reference producer. For a period and a customer it takes the billable, unbilled entries and prices each one with its rate. It then groups them into lines by project, project and task, person, entry or one line, and writes draft invoices:
+**Drafting an invoice from time.** `tools/draft_invoices.py` is a small reference producer. For a period and a customer it takes the billable, unbilled entries and prices each one with its rate. It then groups them into lines by project, project and task, person, entry or one line, and writes draft invoices. A line's quantity is its entries' minutes in hours, rounded half up to 0.01:
 
 ```console
 $ python3 -I tools/draft_invoices.py timesheet/ --from 2027-01-01 --to 2027-01-31 \
