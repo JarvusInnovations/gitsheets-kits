@@ -93,14 +93,22 @@ refuse() {
   echo "$out" | sed -n 's/^error: /  error: /p'
 }
 T=timesheet; L=ledger
-refuse $T "time entry without seconds" time-entries \
+refuse $T "time entry without minutes" time-entries \
   '{"id":"bad-1","person":"ana","date":"2027-01-08","project":"acme-support","start":"2027-01-08T09:00:00-05:00"}' || fail=1
-refuse $T "seconds written as a decimal" time-entries \
-  '{"id":"bad-2","person":"ana","date":"2027-01-08","seconds":1.5}' || fail=1
+refuse $T "minutes written as a decimal" time-entries \
+  '{"id":"bad-2","person":"ana","date":"2027-01-08","project":"acme-support","minutes":1.5}' || fail=1
+refuse $T "time entry of zero minutes" time-entries \
+  '{"id":"bad-6","person":"ana","date":"2027-01-08","project":"acme-support","minutes":0}' || fail=1
+refuse $T "time entry without a project" time-entries \
+  '{"id":"bad-7","person":"ana","date":"2027-01-08","minutes":60}' || fail=1
+refuse $T "invoice named on an entry not marked billed" time-entries \
+  '{"id":"bad-8","person":"ana","date":"2027-01-08","project":"acme-support","minutes":60,"invoice":"2027-001"}' || fail=1
+refuse $T "seconds in place of minutes" time-entries \
+  '{"id":"bad-9","person":"ana","date":"2027-01-08","project":"acme-support","seconds":3600}' || fail=1
 refuse $T "end without start" time-entries \
-  '{"id":"bad-3","person":"ana","date":"2027-01-08","seconds":60,"end":"2027-01-08T10:00:00Z"}' || fail=1
+  '{"id":"bad-3","person":"ana","date":"2027-01-08","project":"acme-support","minutes":1,"end":"2027-01-08T10:00:00Z"}' || fail=1
 refuse $T "date not a calendar date" time-entries \
-  '{"id":"bad-4","person":"ana","date":"2027-02-30","seconds":60}' || fail=1
+  '{"id":"bad-4","person":"ana","date":"2027-02-30","project":"acme-support","minutes":1}' || fail=1
 refuse $T "project without a name" projects '{"id":"no-name"}' || fail=1
 refuse $T "rate without a currency" rates '{"id":"bad-rate-1","amount":15000}' || fail=1
 refuse $T "rate amount in dollars" rates '{"id":"bad-rate-2","amount":150.5,"currency":"USD"}' || fail=1
@@ -116,7 +124,7 @@ refuse $L "invoice status outside the list" invoices \
 refuse $T "done-through without a date" done-through '{"person":"ana"}' || fail=1
 refuse $T "done-through date not a calendar date" done-through '{"person":"ana","through":"2027-13-01"}' || fail=1
 if ! refuse $T "time entry for a person who does not exist" time-entries \
-  '{"id":"bad-5","person":"carla","date":"2027-01-08","seconds":3600}'; then
+  '{"id":"bad-5","person":"carla","date":"2027-01-08","project":"acme-support","minutes":60}'; then
   echo "  SKIP: this gitsheets does not enforce references (needs 2.17+)"
 fi
 
@@ -128,9 +136,13 @@ accept() {
   else echo "FAIL: $label refused"; return 1; fi
 }
 accept $T "start without end (a plain fact)" time-entries \
-  '{"id":"ok-1","person":"ana","date":"2027-01-08","seconds":900,"start":"2027-01-08T09:00:00-05:00"}' || fail=1
-accept $T "negative seconds without corrects" time-entries \
-  '{"id":"ok-2","person":"ana","date":"2027-01-08","seconds":-900}' || fail=1
+  '{"id":"ok-1","person":"ana","date":"2027-01-08","project":"acme-support","minutes":15,"start":"2027-01-08T09:00:00-05:00"}' || fail=1
+accept $T "negative minutes without corrects" time-entries \
+  '{"id":"ok-2","person":"ana","date":"2027-01-08","project":"acme-support","minutes":-15}' || fail=1
+accept $T "billed outside any invoice (billed, no invoice)" time-entries \
+  '{"id":"ok-3","person":"ana","date":"2027-01-08","project":"acme-support","minutes":45,"billable":true,"billed":true}' || fail=1
+accept $T "more than a day of minutes in one entry" time-entries \
+  '{"id":"ok-4","person":"ana","date":"2027-01-08","project":"acme-support","minutes":1530}' || fail=1
 accept $L "a draft with a discount line and no number or dates" invoices \
   '{"id":"ok-inv-1","customer":"acme","status":"draft","currency":"USD","lines":[{"description":"Setup","amount":5000},{"description":"Discount","amount":-500}],"subtotal":4500,"tax":0,"total":4500}' || fail=1
 

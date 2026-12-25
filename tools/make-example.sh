@@ -58,21 +58,21 @@ up rates '{"id":"acme-website-rebuild-content-migration","amount":12000,"currenc
 
 # Imported from another system and billed there: origin keeps the source id,
 # x_harvest keeps what the contract has no field for.
-up time-entries '{"id":"harvest-1000001","person":"ben","date":"2026-12-14","seconds":5400,"project":"acme-support","task":"development","notes":"Imported example","billable":true,"billed":true,"invoice":"harvest:invoices/2000001","origin":"harvest:time_entries/1000001","x_harvest":{"approval_status":"approved","created_at":"2026-12-14T17:02:11Z","is_locked":true,"locked_reason":"Item Invoiced and Approved","rounded_hours":1.5}}'
-# Seconds only.
-up time-entries '{"id":"01jgx3m4k8w5r7t2v9b6n0c1d3","person":"ana","date":"2027-01-04","seconds":10800,"project":"acme-website-rebuild","task":"design","notes":"Homepage layout, second round","billable":true}'
+up time-entries '{"id":"harvest-1000001","person":"ben","date":"2026-12-14","minutes":90,"project":"acme-support","task":"development","notes":"Imported example","billable":true,"billed":true,"invoice":"harvest:invoices/2000001","origin":"harvest:time_entries/1000001","x_harvest":{"approval_status":"approved","created_at":"2026-12-14T17:02:11Z","is_locked":true,"locked_reason":"Item Invoiced and Approved"}}'
+# Minutes only.
+up time-entries '{"id":"01jgx3m4k8w5r7t2v9b6n0c1d3","person":"ana","date":"2027-01-04","minutes":180,"project":"acme-website-rebuild","task":"design","notes":"Homepage layout, second round","billable":true}'
 # With start and end.
-up time-entries '{"id":"01jgx3q7f2h8k4m6p9r1t3v5w7","person":"ana","date":"2027-01-04","seconds":1800,"start":"2027-01-04T14:00:00-05:00","end":"2027-01-04T14:30:00-05:00","project":"acme-website-rebuild","task":"meetings","notes":"Weekly check-in","billable":true}'
+up time-entries '{"id":"01jgx3q7f2h8k4m6p9r1t3v5w7","person":"ana","date":"2027-01-04","minutes":30,"start":"2027-01-04T14:00:00-05:00","end":"2027-01-04T14:30:00-05:00","project":"acme-website-rebuild","task":"meetings","notes":"Weekly check-in","billable":true}'
 # With a tag.
-up time-entries '{"id":"01jgx4a1b3c5d7e9f1g3h5j7k9","person":"ben","date":"2027-01-04","seconds":8100,"project":"acme-support","task":"development","notes":"Fix contact form","billable":true,"tags":["urgent"]}'
+up time-entries '{"id":"01jgx4a1b3c5d7e9f1g3h5j7k9","person":"ben","date":"2027-01-04","minutes":135,"project":"acme-support","task":"development","notes":"Fix contact form","billable":true,"tags":["urgent"]}'
 # Not billable, with an organisation's own extension field.
-up time-entries '{"id":"01jgz8n2p4q6r8s0t2v4w6x8y0","person":"ben","date":"2027-01-05","seconds":3600,"project":"internal","task":"admin","notes":"Expense reports","billable":false,"x_example_cost_center":"operations"}'
+up time-entries '{"id":"01jgz8n2p4q6r8s0t2v4w6x8y0","person":"ben","date":"2027-01-05","minutes":60,"project":"internal","task":"admin","notes":"Expense reports","billable":false,"x_example_cost_center":"operations"}'
 # Runs past midnight: counts toward the day it started.
-up time-entries '{"id":"01jgzc5d7f9h1k3m5n7p9q1r3s","person":"ana","date":"2027-01-05","seconds":9900,"start":"2027-01-05T22:30:00-05:00","end":"2027-01-06T01:15:00-05:00","project":"acme-website-rebuild","task":"content-migration","notes":"Overnight content import; ran past midnight, counts toward the 5th","billable":true}'
+up time-entries '{"id":"01jgzc5d7f9h1k3m5n7p9q1r3s","person":"ana","date":"2027-01-05","minutes":165,"start":"2027-01-05T22:30:00-05:00","end":"2027-01-06T01:15:00-05:00","project":"acme-website-rebuild","task":"content-migration","notes":"Overnight content import; ran past midnight, counts toward the 5th","billable":true}'
 # After a dated rate change.
-up time-entries '{"id":"01jh5k2m4n6p8q0r2s4t6v8w0x","person":"ana","date":"2027-01-07","seconds":3600,"project":"acme-support","task":"development","notes":"Review contact form fix","billable":true}'
+up time-entries '{"id":"01jh5k2m4n6p8q0r2s4t6v8w0x","person":"ana","date":"2027-01-07","minutes":60,"project":"acme-support","task":"development","notes":"Review contact form fix","billable":true}'
 # A correcting entry: half an hour of December was billed twice.
-up time-entries '{"id":"01jh5m7n9p1q3r5s7t9v1w3x5y","person":"ben","date":"2027-01-07","seconds":-1800,"project":"acme-support","task":"development","billable":true,"corrects":"harvest-1000001","notes":"Correction: half an hour on 14 December was billed twice"}'
+up time-entries '{"id":"01jh5m7n9p1q3r5s7t9v1w3x5y","person":"ben","date":"2027-01-07","minutes":-30,"project":"acme-support","task":"development","billable":true,"corrects":"harvest-1000001","notes":"Correction: half an hour on 14 December was billed twice"}'
 
 # Done through: Ana has finished her time up to the 5th; Ben up to the 8th,
 # a day with no entries, which counts as zero hours. Nothing is stated for

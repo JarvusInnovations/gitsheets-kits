@@ -58,28 +58,28 @@ body_of() { git show "HEAD:$1" | awk 'f; /^\+\+\+$/ {n++; if (n == 2) f = 1}' | 
 
 echo "== body is an extension field (x_detail)"
 expect ok "entry with a markdown body" md-ext \
-  '{"id":"e1","person":"ana","date":"2027-01-04","seconds":3600,"notes":"Homepage layout","x_detail":"Did *three* things:\n\n* one\n* two"}'
+  '{"id":"e1","person":"ana","date":"2027-01-04","minutes":60,"project":"acme","notes":"Homepage layout","x_detail":"Did *three* things:\n\n* one\n* two"}'
 expect ok "entry with no body (x_detail null)" md-ext \
-  '{"id":"e2","person":"ana","date":"2027-01-04","seconds":1800,"notes":"Check-in","x_detail":null}'
+  '{"id":"e2","person":"ana","date":"2027-01-04","minutes":30,"project":"acme","notes":"Check-in","x_detail":null}'
 expect refused "entry with the body field left out (the absent-body guard)" md-ext \
-  '{"id":"e3","person":"ana","date":"2027-01-04","seconds":1800}'
-expect refused "contract still enforced: seconds missing" md-ext \
-  '{"id":"e4","person":"ana","date":"2027-01-04","x_detail":null}'
+  '{"id":"e3","person":"ana","date":"2027-01-04","minutes":30,"project":"acme"}'
+expect refused "contract still enforced: minutes missing" md-ext \
+  '{"id":"e4","person":"ana","date":"2027-01-04","project":"acme","x_detail":null}'
 echo "notes, in frontmatter, kept byte for byte: $(git show HEAD~1:md-ext/ana/2027/01/04/e2.md >/dev/null 2>&1; \
   git show HEAD:md-ext/ana/2027/01/04/e1.md | grep -c '^notes = "Homepage layout"$')"
 echo "body normalized on write: $(body_of md-ext/ana/2027/01/04/e1.md | tr '\n' '|')"
 
 echo "== body is a contract field (notes)"
 expect ok "entry with notes as the body" md-notes \
-  '{"id":"n1","person":"ana","date":"2027-01-04","seconds":3600,"notes":"Fixed *urgent* bug\n* step one"}'
+  '{"id":"n1","person":"ana","date":"2027-01-04","minutes":60,"project":"acme","notes":"Fixed *urgent* bug\n* step one"}'
 expect ok "entry with no notes (notes null, empty body)" md-notes \
-  '{"id":"n2","person":"ana","date":"2027-01-04","seconds":1800,"notes":null}'
+  '{"id":"n2","person":"ana","date":"2027-01-04","minutes":30,"project":"acme","notes":null}'
 echo "notes text after write: $(body_of md-notes/ana/2027/01/04/n1.md | tr '\n' '|')"
 
 echo "== body is a contract field with a local minLength = 1"
 expect refused "notes empty string" md-strict \
-  '{"id":"s1","person":"ana","date":"2027-01-04","seconds":60,"notes":""}'
-out=$($AXI upsert md-strict --data '{"id":"s2","person":"ana","date":"2027-01-04","seconds":60,"notes":null}' 2>&1) \
+  '{"id":"s1","person":"ana","date":"2027-01-04","minutes":1,"project":"acme","notes":""}'
+out=$($AXI upsert md-strict --data '{"id":"s2","person":"ana","date":"2027-01-04","minutes":1,"project":"acme","notes":null}' 2>&1) \
   && echo "notes null: accepted at write (the null is dropped before validation)" \
   || echo "notes null: refused at write"
 
