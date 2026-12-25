@@ -12,6 +12,7 @@
 #    the sample time entries and rates
 # 6. records that break the rules are refused, with the error shown
 # 7. records that look odd but are allowed are accepted
+# 8. marking a day done touches no entry; open days in a week by query
 #
 # The reference check in step 6 needs gitsheets 2.17 or later; older tooling
 # accepts a time entry for an unknown person and the step reports a SKIP.
@@ -53,14 +54,14 @@ for kit in timesheet ledger; do
     sheet=${f%%/*}
     if ! $AXI check "$sheet" "$f" >/dev/null; then echo "FAIL: $kit/$f"; $AXI check "$sheet" "$f"; fail=1; fi
     n=$((n + 1))
-  done < <(find . -path ./.git -prune -o -path ./.gitsheets -prune -o -path './time-entries-*' -prune \
-             -o -name '*.toml' -print | sed 's#^\./##' | sort)
+  done < <(find . -path ./.git -prune -o -path ./.gitsheets -prune -o -path './*-monthly' -prune \
+             -o -path './*-yearly' -prune -o \( -name '*.toml' -o -name '*.md' \) -print | sed 's#^\./##' | sort)
 done
 echo "checked $n files"
 
 echo "== 4. rollups are fresh"
 cd "$work/timesheet"
-for r in time-entries-monthly time-entries-yearly; do
+for r in time-entries-monthly time-entries-yearly days-monthly; do
   $AXI rollup "$r" --check | grep -E '^result:' || fail=1
 done
 
@@ -110,6 +111,8 @@ refuse $L "invoice with a negative total" invoices \
   '{"id":"bad-inv-3","customer":"acme","status":"draft","currency":"USD","lines":[{"description":"credit","amount":-100}],"subtotal":-100,"tax":0,"total":-100}' || fail=1
 refuse $L "invoice status outside the list" invoices \
   '{"id":"bad-inv-4","customer":"acme","status":"paid","currency":"USD","lines":[{"description":"x","amount":100}],"subtotal":100,"tax":0,"total":100}' || fail=1
+refuse $T "day without done" days '{"person":"ana","date":"2027-01-06"}' || fail=1
+refuse $T "day with done written as text" days '{"person":"ana","date":"2027-01-06","done":"yes"}' || fail=1
 if ! refuse $T "time entry for a person who does not exist" time-entries \
   '{"id":"bad-5","person":"carla","date":"2027-01-08","seconds":3600}'; then
   echo "  SKIP: this gitsheets does not enforce references (needs 2.17+)"
@@ -128,6 +131,23 @@ accept $T "negative seconds without corrects" time-entries \
   '{"id":"ok-2","person":"ana","date":"2027-01-08","seconds":-900}' || fail=1
 accept $L "a draft with a discount line and no number or dates" invoices \
   '{"id":"ok-inv-1","customer":"acme","status":"draft","currency":"USD","lines":[{"description":"Setup","amount":5000},{"description":"Discount","amount":-500}],"subtotal":4500,"tax":0,"total":4500}' || fail=1
+
+accept $T "an entry added to a day already marked done" time-entries \
+  '{"id":"ok-3","person":"ana","date":"2027-01-04","seconds":600,"notes":"Late addition"}' || fail=1
+
+echo "== 8. days"
+cd "$work/timesheet"
+$AXI upsert days --data '{"person":"ben","date":"2027-01-04","done":true,"done_by":"ben"}' >/dev/null
+changed=$(git diff --name-only HEAD~1 HEAD | grep -v -E '^days(-monthly)?/' || true)
+if [ -z "$changed" ]; then echo "marking a day done changed no entry: ok"
+else echo "FAIL: marking a day done changed: $changed"; fail=1; fi
+# Which of Ana's days in the week of 4 January 2027 are still open?
+done_days=$($AXI query days --filter person=ana --filter done=true \
+              --filter 'date>=2027-01-04' --filter 'date<=2027-01-10' --ndjson-out="$work/days.ndjson" >/dev/null; \
+            jq -r '.date' "$work/days.ndjson" | sort)
+open_days=$(for d in 04 05 06 07 08 09 10; do echo "2027-01-$d"; done | grep -v -x -F "$done_days")
+echo "Ana's open days in the week of 2027-01-04: $(echo $open_days)"
+[ "$(echo $open_days)" = "2027-01-06 2027-01-07 2027-01-08 2027-01-09 2027-01-10" ] || { echo "FAIL: open days"; fail=1; }
 
 if [ "$fail" -eq 0 ]; then echo "== all checks passed"; else echo "== FAILED"; fi
 exit "$fail"

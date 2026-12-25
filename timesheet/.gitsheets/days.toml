@@ -1,0 +1,9 @@
+# Optional. One record per person per day they have said something about:
+# days/ana/2027/01/04.toml. No record means "not stated", never "done".
+[gitsheet]
+root = 'days'
+path = '${{ person }}/${{ date: YYYY/MM/DD }}'
+implements = ['gitsheets.io/timesheet/day/v1']
+
+[gitsheet.fields.person]
+reference = { sheet = 'people' }

@@ -47,28 +47,54 @@ SCOPE_ORDER = (
 )
 
 
-def sheet_root(repo, sheet):
+def sheet_config(repo, sheet):
     cfg = os.path.join(repo, '.gitsheets', f'{sheet}.toml')
     if not os.path.exists(cfg):
         return None
     with open(cfg, 'rb') as fh:
-        return os.path.join(repo, tomllib.load(fh)['gitsheet'].get('root', '.'))
+        return tomllib.load(fh)['gitsheet']
+
+
+def parse_markdown(text, body_field):
+    """A markdown record: TOML frontmatter between +++ lines, then the body.
+    The file's final newline belongs to the file, not the body."""
+    if not text.startswith('+++\n'):
+        raise ValueError('markdown record without +++ frontmatter')
+    end = text.index('\n+++\n', 3)
+    record = tomllib.loads(text[4:end + 1])
+    body = text[end + 5:]
+    if body.startswith('\n'):
+        body = body[1:]
+    if body.endswith('\n'):
+        body = body[:-1]
+    record[body_field] = body
+    return record
 
 
 def read_records(repo, sheet):
-    """Records of a sheet, in sorted path order. Attachment directories hold
-    no .toml files, so they are passed over."""
-    root = sheet_root(repo, sheet)
-    if not root or not os.path.isdir(root):
+    """Records of a sheet, in sorted path order, from TOML files or, for a
+    markdown sheet, .md files with the body under the configured field.
+    Attachment directories are passed over."""
+    cfg = sheet_config(repo, sheet)
+    if not cfg:
+        return []
+    root = os.path.join(repo, cfg.get('root', '.'))
+    fmt = cfg.get('format', {})
+    ext = {'markdown': '.md', 'mdx': '.mdx'}.get(fmt.get('type'), '.toml')
+    if not os.path.isdir(root):
         return []
     paths = []
     for dp, dns, fns in os.walk(root):
         dns.sort()
-        paths.extend(os.path.join(dp, f) for f in fns if f.endswith('.toml'))
+        paths.extend(os.path.join(dp, f) for f in fns if f.endswith(ext))
     out = []
     for p in sorted(paths):
-        with open(p, 'rb') as fh:
-            out.append(tomllib.load(fh))
+        if ext == '.toml':
+            with open(p, 'rb') as fh:
+                out.append(tomllib.load(fh))
+        else:
+            with open(p, encoding='utf-8', newline='') as fh:
+                out.append(parse_markdown(fh.read(), fmt['body']))
     return out
 
 
@@ -116,7 +142,7 @@ def entry_seconds(entry, round_up_minutes):
     return s
 
 
-def describe(group, key, names):
+def describe(group, key, names, entries):
     project, task, person, entry = key
     if group == 'project':
         return names['projects'].get(project, project)
@@ -126,7 +152,8 @@ def describe(group, key, names):
     if group == 'person':
         return names['people'].get(person, person)
     if group == 'entry':
-        return entry
+        # One line per entry: the entry's notes, as written for the client.
+        return entries[0].get('notes') or f"{names['people'].get(person, person)}, {entries[0]['date']}"
     return 'Services'
 
 
@@ -192,7 +219,7 @@ def draft(ts, date_from, date_to, customer=None, group='project-task', round_up_
                 unit = rate_of[rid]['amount']
                 qty = half_up(Decimal(secs) / 3600, '0.01')
                 line = {
-                    'description': describe(group, key, names),
+                    'description': describe(group, key, names, es),
                     'quantity': float(qty),
                     'unit': 'hour',
                     'unit_amount': unit,

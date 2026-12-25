@@ -74,6 +74,12 @@ up time-entries '{"id":"01jh5k2m4n6p8q0r2s4t6v8w0x","person":"ana","date":"2027-
 # A correcting entry: half an hour of December was billed twice.
 up time-entries '{"id":"01jh5m7n9p1q3r5s7t9v1w3x5y","person":"ben","date":"2027-01-07","seconds":-1800,"project":"acme-support","task":"development","billable":true,"corrects":"harvest-1000001","notes":"Correction: half an hour on 14 December was billed twice"}'
 
+# Days: Ana says the 4th and 5th are complete; Ben's 8th was a day off, with
+# no entries, marked by a tool. Every other day is open, by absence.
+up days '{"person":"ana","date":"2027-01-04","done":true,"done_at":"2027-01-04T18:05:00-05:00","done_by":"ana"}'
+up days '{"person":"ana","date":"2027-01-05","done":true,"done_at":"2027-01-06T09:10:00-05:00","done_by":"ana"}'
+up days '{"person":"ben","date":"2027-01-08","done":true,"note":"Day off","done_at":"2027-01-08T08:00:00+00:00","done_by":"timesheet-bot"}'
+
 # An organisation's own workflow, beside the contract: a weekly approval.
 up week-approvals '{"person":"ana","week":"2027-01-04","status":"approved","approved_by":"ben","approved_on":"2027-01-11"}'
 
@@ -119,7 +125,7 @@ python3 -I "$here/tools/accept_invoice.py" . "$work/invoice.json" \
   | $CLI upsert time-entries - --message "accept invoice 2027-001" >/dev/null
 git checkout -q HEAD -- .
 
-for d in people clients projects tasks rates time-entries time-entries-monthly time-entries-yearly week-approvals; do
+for d in people clients projects tasks rates time-entries time-entries-monthly time-entries-yearly days days-monthly week-approvals; do
   rm -rf "${here:?}/timesheet/$d"
   cp -R "$work/timesheet/$d" "$here/timesheet/$d"
 done
