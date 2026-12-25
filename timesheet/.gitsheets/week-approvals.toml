@@ -1,0 +1,40 @@
+# An organisation's own approval step, kept beside the time entries. Not part
+# of any contract: delete this sheet, or replace it with your own workflow.
+# One record per person per week: week-approvals/ana/2027/01.toml
+[gitsheet]
+root = 'week-approvals'
+path = '${{ person }}/${{ week: YYYY/WW }}'
+
+[gitsheet.schema]
+type = 'object'
+required = ['person', 'week', 'status']
+
+[gitsheet.schema.properties.person]
+type = 'string'
+pattern = '^[a-z0-9]+(-[a-z0-9]+)*$'
+
+[gitsheet.schema.properties.week]
+description = 'The Monday the week starts on, YYYY-MM-DD.'
+type = 'string'
+format = 'date'
+
+[gitsheet.schema.properties.status]
+type = 'string'
+enum = ['submitted', 'approved', 'rejected']
+
+[gitsheet.schema.properties.approved_by]
+type = 'string'
+pattern = '^[a-z0-9]+(-[a-z0-9]+)*$'
+
+[gitsheet.schema.properties.approved_on]
+type = 'string'
+format = 'date'
+
+[gitsheet.schema.properties.comment]
+type = 'string'
+
+[gitsheet.fields.person]
+reference = { sheet = 'people' }
+
+[gitsheet.fields.approved_by]
+reference = { sheet = 'people' }

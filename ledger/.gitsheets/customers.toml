@@ -1,0 +1,16 @@
+# The ledger's own customer list. No contract: each ledger keeps what it needs.
+[gitsheet]
+root = 'customers'
+path = '${{ id }}'
+
+[gitsheet.schema]
+type = 'object'
+required = ['id', 'name']
+
+[gitsheet.schema.properties.id]
+type = 'string'
+pattern = '^[a-z0-9]+(-[a-z0-9]+)*$'
+
+[gitsheet.schema.properties.name]
+type = 'string'
+minLength = 1

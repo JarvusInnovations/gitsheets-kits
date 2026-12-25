@@ -1,11 +1,12 @@
 billable = true
+billed = true
 date = "2027-01-04"
 end = "2027-01-04T14:30:00-05:00"
 id = "01jgx3q7f2h8k4m6p9r1t3v5w7"
+invoice = "2027-001"
 notes = "Weekly check-in"
 person = "ana"
 project = "acme-website-rebuild"
 seconds = 1800
 start = "2027-01-04T14:00:00-05:00"
-status = "approved"
 task = "meetings"

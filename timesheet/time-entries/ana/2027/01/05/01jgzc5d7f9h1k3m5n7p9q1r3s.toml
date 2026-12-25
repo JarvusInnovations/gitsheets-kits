@@ -1,7 +1,9 @@
 billable = true
+billed = true
 date = "2027-01-05"
 end = "2027-01-06T01:15:00-05:00"
 id = "01jgzc5d7f9h1k3m5n7p9q1r3s"
+invoice = "2027-001"
 notes = "Overnight content import; ran past midnight, counts toward the 5th"
 person = "ana"
 project = "acme-website-rebuild"

@@ -1,9 +1,0 @@
-billable = true
-corrects = "01jgx3m4k8w5r7t2v9b6n0c1d3"
-date = "2027-01-07"
-id = "01jh5m7n9p1q3r5s7t9v1w3x5y"
-notes = "Correction: half an hour on the 4th was billed twice"
-person = "ana"
-project = "acme-website-rebuild"
-seconds = -1800
-task = "design"

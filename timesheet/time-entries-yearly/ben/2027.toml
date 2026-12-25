@@ -1,11 +1,11 @@
-billable_seconds = 8100
-configTree = "7c1db264cdf91b9587aef5f65c02121ba86ff317"
+billable_seconds = 6300
+configTree = "2687d907e0e7ce1ed8e71db8803646cbbd5cc339"
 date = 2027-01-01
 entries = 3
 person = "ben"
-seconds = 11700
-sourceTree = "da04b1ce9fcaa0443d43904c95489bf68b3dd408"
+seconds = 9900
+sourceTree = "3010ed38c9be01e03fa0929ab7cae61b53259182"
 
 [seconds_by_project]
-acme-support = 8100
+acme-support = 6300
 internal = 3600

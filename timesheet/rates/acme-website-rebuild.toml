@@ -1,0 +1,6 @@
+amount = 16000
+currency = "USD"
+id = "acme-website-rebuild"
+notes = "Agreed project rate"
+project = "acme-website-rebuild"
+starts_on = "2026-11-02"

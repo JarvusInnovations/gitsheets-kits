@@ -8,10 +8,11 @@ origin = "harvest:time_entries/1000001"
 person = "ben"
 project = "acme-support"
 seconds = 5400
-status = "approved"
 task = "development"
 
 [x_harvest]
+approval_status = "approved"
 created_at = "2026-12-14T17:02:11Z"
+is_locked = true
 locked_reason = "Item Invoiced and Approved"
 rounded_hours = 1.5
