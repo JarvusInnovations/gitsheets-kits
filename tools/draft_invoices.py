@@ -8,6 +8,7 @@ writes one draft invoice per customer for a period, as JSON Lines ready for
 
     python3 -I tools/draft_invoices.py timesheet/ --from 2027-01-01 --to 2027-01-31 \
         [--customer acme] [--group project-task] [--round-up-minutes 0] [--include-billed]
+        [--require-done-through]
 
 What goes on a draft:
 
@@ -24,6 +25,10 @@ What goes on a draft:
   rate, rounded half up to a whole minor unit. --round-up-minutes N first
   rounds each entry up to a multiple of N minutes, for organisations that
   bill rounded time.
+
+With --require-done-through it refuses to draft a period that someone with
+billable time in it has not finished (their done-through date is before the
+period's last day).
 
 Standard library only (Python 3.11+). Prints a summary of what it left out
 to stderr.
@@ -263,8 +268,20 @@ def main(argv=None):
     ap.add_argument('--group', choices=GROUPS, default='project-task')
     ap.add_argument('--round-up-minutes', type=int, default=0)
     ap.add_argument('--include-billed', action='store_true')
+    ap.add_argument('--require-done-through', action='store_true',
+                    help="refuse unless everyone with billable time in the period is done through its last day")
     a = ap.parse_args(argv)
     ts = load_timesheet(a.timesheet)
+    if a.require_done_through:
+        through = {r['person']: r['through'] for r in read_records(a.timesheet, 'done-through')}
+        client_of = {p['id']: p.get('client') for p in ts['projects']}
+        people = {e['person'] for e in ts['entries']
+                  if a.date_from <= e['date'] <= a.date_to and e.get('billable')
+                  and (not a.customer or client_of.get(e.get('project')) == a.customer)}
+        open_ = sorted(p for p in people if through.get(p, '') < a.date_to)
+        if open_:
+            sys.exit(f"refused: not done through {a.date_to}: " + ', '.join(
+                f"{p} (through {through[p]})" if p in through else f"{p} (nothing stated)" for p in open_))
     invoices, skipped = draft(ts, a.date_from, a.date_to, a.customer, a.group,
                               a.round_up_minutes, a.include_billed)
     for inv in invoices:
