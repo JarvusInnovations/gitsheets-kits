@@ -31,7 +31,7 @@ out=$("$validate" "$work/m" --branch mirror); rc=$?
 echo "$out"
 check "exit 0" "[ $rc -eq 0 ]"
 check "all eight sheets checked" "[ \$(grep -c ' 0 invalid$' <<<\"\$out\") -eq 8 ]"
-check "the three time entries" "grep -qx 'time-entries: 3 records, 3 valid, 0 invalid' <<<\"\$out\""
+check "the ten time entries" "grep -qx 'time-entries: 10 records, 10 valid, 0 invalid' <<<\"\$out\""
 git -C "$work/m" checkout -q main
 
 echo "== 2. broken records are tallied"
@@ -47,7 +47,7 @@ commit broken
 out=$("$validate" "$work/m"); rc=$?
 echo "$out"
 check "exit 1" "[ $rc -eq 1 ]"
-check "three bad time entries" "grep -qx 'time-entries: 3 records, 0 valid, 3 invalid' <<<\"\$out\""
+check "three bad time entries" "grep -qx 'time-entries: 10 records, 7 valid, 3 invalid' <<<\"\$out\""
 for line in 'hours: type number 1' 'approval_status: enum 1' 'is_billed: const 1' 'timer_started_at: required 1' \
             'created_at: format date-time 1' 'task_id: required 1' 'currency: pattern 1' 'line_items[].quantity: type number 1'; do
   check "tally '$line'" "grep -qxF '  $line' <<<\"\$out\""
