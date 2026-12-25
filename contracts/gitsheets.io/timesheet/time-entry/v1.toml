@@ -46,7 +46,7 @@ minLength = 1
 type = "string"
 
 [properties.notes]
-description = "Free-text description of the work, as the person wrote it."
+description = "A short description of the work, written so it can be given to the client as is: it may appear on an invoice line or in a progress report. A private work log belongs in an extension field. No maximum length."
 type = "string"
 
 [properties.origin]

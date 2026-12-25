@@ -77,7 +77,10 @@ time_entry = doc(
                 'description': 'When the work stopped, RFC 3339 with offset. Optional; requires start.'},
         'project': key('The project the time was spent on: the id of a project record. Optional in the contract; an organisation may require it in its own sheet schema.'),
         'task': key('What kind of work it was: the id of a task record. Optional.'),
-        'notes': {'type': 'string', 'description': 'Free-text description of the work, as the person wrote it.'},
+        'notes': {'type': 'string',
+                  'description': ('A short description of the work, written so it can be given to the client '
+                                  'as is: it may appear on an invoice line or in a progress report. A private '
+                                  'work log belongs in an extension field. No maximum length.')},
         'billable': {'type': 'boolean',
                      'description': ('Whether this time may be charged to a client. Absent means not '
                                      'stated (treat as not billable). What it is charged at is a rate '
@@ -153,6 +156,33 @@ task = doc(
         'project': key('If set, the task can only be used on this project. Absent: usable on every project.'),
         'billable': {'type': 'boolean', 'description': 'Default for new time entries with this task. Each entry records its own billable value.'},
         'active': active(),
+        'origin': origin(),
+    },
+)
+
+
+day = doc(
+    'day', 'Day',
+    ("One person's statement about one of their days: whether that day's time entries are complete. "
+     'Optional, and kept beside the entries, never around them: entries stay the record of time. '
+     'A day with no Day record is not stated, which is never an error and never means done. A day '
+     'with no entries can be done (a day off). Done is not an approval and starts no review. A week, '
+     'a month or any period is complete when each of its days is done.' + EXT),
+    ['person', 'date', 'done'],
+    {
+        'person': key('Whose day: the id of a person record. With date, the identity of the record.'),
+        'date': {'type': 'string', 'format': 'date',
+                 'description': "The day, YYYY-MM-DD, in the person's own local time, as time entries use it."},
+        'done': {'type': 'boolean',
+                 'description': ("True: the person, or a tool acting for them, says this day's entries are "
+                                 'complete. False: said to be still open. Marking a day done changes no entry, '
+                                 'and the contract does not stop an entry being added afterwards (an app may warn).')},
+        'note': {'type': 'string', 'description': 'Free text about the day, such as "Public holiday".'},
+        'done_at': {'type': 'string', 'format': 'date-time',
+                    'description': 'When it was marked done, RFC 3339 with offset.'},
+        'done_by': {'type': 'string', 'minLength': 1,
+                    'description': ('Who or what marked it: a person id when a person did, otherwise the name '
+                                    'of the tool or agent (timesheet-bot).')},
         'origin': origin(),
     },
 )
@@ -263,7 +293,7 @@ invoice = doc(
 out = sys.argv[1]
 os.makedirs(out, exist_ok=True)
 for n, d in [('time-entry', time_entry), ('person', person), ('client', client), ('project', project),
-             ('task', task), ('rate', rate), ('invoice', invoice)]:
+             ('task', task), ('day', day), ('rate', rate), ('invoice', invoice)]:
     with open(os.path.join(out, f'{n}.v1.json'), 'w') as fh:
         json.dump(d, fh, indent=2, sort_keys=True)
         fh.write('\n')
