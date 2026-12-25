@@ -195,7 +195,7 @@ The rates on Harvest's assignment and user records are not used: they hold only 
 | `subject`, `purchase_order`, `payment_term`, `retainer_id`, `estimate_id`, timestamps | `x_harvest.*` | |
 | the PDF | attachment `invoice.pdf` | With `load.sh --pdfs <mirror-repo>` |
 
-**Time entries on lines.** Harvest records which invoice billed an entry, not which line. The mapping puts an entry on a line when its project has exactly one Service line. When a project has several, it groups the entries by task, by person, or by both, and uses the first grouping whose raw hours, or minutes, equal the lines' quantities one to one. `rounded_hours` is not used, so a line billed at rounded hours cannot be matched this way. Entries it cannot place this way are listed in `x_harvest.unattributed_time_entries`.
+**Time entries and lines.** Harvest records which invoice billed an entry (`invoice_id`), never which line. So the mapping says exactly that: each time entry names its invoice, and each invoice carries its frozen lines, and nothing ties an entry to a line. Lines never get `time_entries` from this mapping. That field stays in the Invoice contract for a producer that knows, at billing time, which entries each line bills.
 
 ## What does not map cleanly
 
@@ -211,6 +211,5 @@ The rates on Harvest's assignment and user records are not used: they hold only 
 | `billable_entry_without_rate_snapshot` | Billable entries Harvest stamped no rate on; they get no Rate |
 | `invoice_negative_total_not_mapped` | Credit notes. A negative invoice is a ledger credit, not an Invoice. |
 | `line_unit_price_not_whole_cents` | Lines whose unit price has fractions of a cent; `unit_amount` is rounded, `amount` stays exact |
-| `invoice_entries_not_attributable_to_a_line` | Billed entries that could not be placed on one line |
 | `*_key_collisions`, `key_shortened_from_long_name` | Keys that got a suffix, or were shortened |
 | `entry_task_missing`, `project_client_missing`, `entry_client_differs_from_project_client` | References the mirror cannot resolve |

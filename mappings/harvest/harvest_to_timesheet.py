@@ -306,41 +306,13 @@ def invoice_keys(invoices, existing):
     return positive, existing.keys('invoices', positive, 'invoices', lambda r: slugify(r['number']))
 
 
-def match_lines(line_idx, lines, entries):
-    """Attribute a project's billed entries to its Service lines when there
-    are several: group the entries by task, by person or by both, and accept
-    the first grouping whose group totals equal the lines' quantities one to
-    one, comparing raw hours exactly, then minutes with the quantity in
-    minutes. rounded_hours is never used. Returns {line index: [entry ids]}
-    or None. entries are (id, task id, user id, raw hours, minutes)."""
-    measures = (lambda q: q, 3), (lambda q: (q * 60).to_integral_value(rounding=ROUND_HALF_UP), 4)
-    for keyf in (lambda e: e[1], lambda e: e[2], lambda e: (e[1], e[2])):
-        for to_measure, i_measure in measures:
-            groups = collections.defaultdict(list)
-            for e in entries:
-                groups[keyf(e)].append(e)
-            if len(groups) != len(line_idx):
-                continue
-            free = {k: sum(Decimal(e[i_measure]) for e in g) for k, g in groups.items()}
-            got = {}
-            for i in line_idx:
-                q = to_measure(Decimal(str(lines[i].get('quantity', 0))))
-                k = next((k for k, v in sorted(free.items(), key=lambda kv: str(kv[0])) if v == q), None)
-                if k is None:
-                    break
-                got[i] = sorted(e[0] for e in groups[k])
-                del free[k]
-            else:
-                return got
-    return None
-
-
-def map_invoices(positive, inv_key, mirror, client_key, project_key, entries_by_invoice):
-    """Harvest invoices as ledger invoice records."""
+def map_invoices(positive, inv_key, mirror, client_key, project_key):
+    """Harvest invoices as ledger invoice records. Harvest records which
+    invoice billed a time entry, never which line, so no line names time
+    entries: each entry names its invoice instead."""
     out, pdfs = [], []
     for r in sorted(positive, key=lambda r: r['id']):
         lines = []
-        service_lines_by_project = collections.defaultdict(list)
         for li in r.get('line_items', []):
             line = drop_none({
                 'description': li.get('description') or li.get('kind') or 'Line',
@@ -351,29 +323,11 @@ def map_invoices(positive, inv_key, mirror, client_key, project_key, entries_by_
                 'project': project_key.get(li.get('project_id')),
                 'x_harvest_kind': li.get('kind'),
             })
-            if li.get('kind') == 'Service' and li.get('project_id'):
-                service_lines_by_project[li['project_id']].append(len(lines))
             lines.append(line)
         disc = cents(r.get('discount_amount', 0), 'discount_not_whole_cents')
         if disc:
             lines.append({'description': 'Discount', 'amount': -disc, 'x_harvest_kind': 'Discount'})
             ISSUES['invoice_discount_as_line'] += 1
-        # Attach billed time entries to the one Service line for their project.
-        unattributed = []
-        for pid, es in sorted(entries_by_invoice.get(r['id'], {}).items(), key=lambda kv: str(kv[0])):
-            idx = service_lines_by_project.get(pid, [])
-            if len(idx) == 1:
-                lines[idx[0]]['time_entries'] = sorted(e[0] for e in es)
-                ISSUES['invoice_entries_attributed_one_line_per_project'] += len(es)
-                continue
-            got = match_lines(idx, lines, es) if idx else None
-            if got:
-                for i, eids in got.items():
-                    lines[i]['time_entries'] = eids
-                ISSUES['invoice_entries_attributed_by_matching_hours'] += len(es)
-            else:
-                unattributed.extend(e[0] for e in es)
-                ISSUES['invoice_entries_not_attributable_to_a_line'] += len(es)
         if not lines:
             ISSUES['invoice_without_lines_not_mapped'] += 1
             continue
@@ -408,7 +362,6 @@ def map_invoices(positive, inv_key, mirror, client_key, project_key, entries_by_
                 'payment_term': r.get('payment_term'),
                 'retainer_id': r.get('retainer_id'),
                 'estimate_id': r.get('estimate_id'),
-                'unattributed_time_entries': sorted(unattributed) or None,
                 'created_at': r.get('created_at'),
                 'updated_at': r.get('updated_at'),
             }),
@@ -525,7 +478,6 @@ def main(repo, out, branch=None, negative_hours='carry', existing_repo=None, exi
     skipped_x60 = collections.defaultdict(Decimal)
     refused_negative = []
     drift_net = drift_abs = Decimal(0)
-    entries_by_invoice = collections.defaultdict(lambda: collections.defaultdict(list))
 
     def skip(reason, e):
         skipped[reason] += 1
@@ -580,9 +532,6 @@ def main(repo, out, branch=None, negative_hours='carry', existing_repo=None, exi
         if ext_ref:
             issues['external_reference_kept'] += 1
         eid = entry_key[e['id']]
-        if e.get('invoice_id'):
-            entries_by_invoice[e['invoice_id']][e.get('project_id')].append(
-                (eid, e.get('task_id'), e.get('user_id'), hours, minutes))
         mapped.append(e)
         out_entries.append(drop_none({
             'id': eid,
@@ -639,7 +588,7 @@ def main(repo, out, branch=None, negative_hours='carry', existing_repo=None, exi
 
     customers = [drop_none({'id': client_key[r['id']], 'name': r['name'], 'origin': origin('clients', r['id'])})
                  for r in clients]
-    out_invoices, pdfs = map_invoices(positive_invoices, inv_key, mirror, client_key, project_key, entries_by_invoice)
+    out_invoices, pdfs = map_invoices(positive_invoices, inv_key, mirror, client_key, project_key)
     issues['invoice_pdf_available'] += len(pdfs)
 
     sheets = [('people', people), ('clients', out_clients), ('projects', out_projects),

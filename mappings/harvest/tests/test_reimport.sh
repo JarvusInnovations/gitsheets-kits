@@ -8,7 +8,7 @@
 # 1. map and load tests/fixture (committed as a mirror repository): records
 #    validate, hours become whole minutes, running, zero and sub-minute
 #    entries are skipped, the rates reproduce every stamped entry's rate and
-#    invent none, the invoice's entries attach to its lines
+#    invent none, entries name their invoice and no line names entries
 # 2. the invoice back-test: the mapped invoice equals Harvest's to the cent
 # 3. mapping twice gives byte-identical output
 # 4. --negative-hours refuse leaves negative entries out and lists them
@@ -51,7 +51,7 @@ check "rounded_hours is not carried" "! grep -rq rounded_hours '$ts'"
 check "billed by hand: billed, no invoice" "grep -qx 'billed = true' '$ts/ana-lima/2026/03/05/harvest-5007.toml' && ! grep -q '^invoice' '$ts/ana-lima/2026/03/05/harvest-5007.toml' && [ \"\$(r '.issues.billed_without_invoice')\" = 1 ]"
 check "every stamped entry's rate reproduced" "[ \"\$(r '.issues.rate_check_matches_snapshot')\" = 5 ]"
 check "no rate invented for an unstamped billable entry" "[ \"\$(r '.issues.rate_check_unstamped_billable_left_unpriced')\" = 1 ] && [ \"\$(r '.issues.rate_check_unstamped_billable_priced_by_resolution // 0')\" = 0 ]"
-check "all billed entries attached to invoice lines" "[ \"\$(r '.issues.invoice_entries_not_attributable_to_a_line // 0')\" = 0 ]"
+check "no invoice line names time entries (Harvest never says which line)" "! grep -q time_entries '$work/a/invoices.jsonl' && ! grep -rq unattributed '$work/a/ledger/invoices'"
 check "entries name the ledger invoice" "grep -q '^invoice = \"2026-014\"' '$ts/ana-lima/2026/03/02/harvest-5001.toml'"
 check "approval state kept as an extension" "grep -q '^approval_status = \"approved\"' '$ts/ana-lima/2026/03/02/harvest-5001.toml'"
 out=$("$here/../compare.sh" "$work/a")
