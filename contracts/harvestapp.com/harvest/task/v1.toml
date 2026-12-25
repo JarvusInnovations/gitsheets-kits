@@ -1,0 +1,36 @@
+"$id" = "https://harvestapp.com/harvest/task/v1"
+"$schema" = "http://json-schema.org/draft-07/schema#"
+description = "One Harvest task (GET /v2/tasks). The record is the Harvest API v2 object as a sync mirrors it: nested objects flattened to parent_child keys (client.id becomes client_id), arrays kept as arrays of flattened objects, and fields the API returned as null left out. Only the fields a mapping reads are described here; every other field Harvest sends passes through unchecked."
+required = ["id", "name", "is_active", "billable_by_default", "is_default", "created_at", "updated_at"]
+title = "Harvest task"
+type = "object"
+
+[properties.billable_by_default]
+description = "Whether the task is billable when added to a project."
+type = "boolean"
+
+[properties.created_at]
+description = "When the record was created in Harvest. RFC 3339, in UTC."
+format = "date-time"
+type = "string"
+
+[properties.id]
+description = "Harvest's numeric id of the task."
+type = "integer"
+
+[properties.is_active]
+description = "False once the task is archived."
+type = "boolean"
+
+[properties.is_default]
+description = "Whether the task is added to new projects."
+type = "boolean"
+
+[properties.name]
+description = "The task's name. It can change; the id does not."
+type = "string"
+
+[properties.updated_at]
+description = "When the record last changed in Harvest. RFC 3339, in UTC."
+format = "date-time"
+type = "string"

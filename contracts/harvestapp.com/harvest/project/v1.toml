@@ -1,0 +1,63 @@
+"$id" = "https://harvestapp.com/harvest/project/v1"
+"$schema" = "http://json-schema.org/draft-07/schema#"
+description = "One Harvest project (GET /v2/projects). The record is the Harvest API v2 object as a sync mirrors it: nested objects flattened to parent_child keys (client.id becomes client_id), arrays kept as arrays of flattened objects, and fields the API returned as null left out. Only the fields a mapping reads are described here; every other field Harvest sends passes through unchecked."
+required = ["id", "name", "client_id", "is_active", "is_billable", "is_fixed_fee", "bill_by", "created_at", "updated_at"]
+title = "Harvest project"
+type = "object"
+
+[properties.bill_by]
+description = "Where billable rates come from: one project rate, per task, per person, or none."
+enum = ["Project", "Tasks", "People", "none"]
+type = "string"
+
+[properties.client_id]
+description = "The Harvest id of the client (flattened from the nested object)."
+type = "integer"
+
+[properties.code]
+description = "The project code."
+type = "string"
+
+[properties.created_at]
+description = "When the record was created in Harvest. RFC 3339, in UTC."
+format = "date-time"
+type = "string"
+
+[properties.ends_on]
+description = "The project's end date. YYYY-MM-DD."
+format = "date"
+type = "string"
+
+[properties.id]
+description = "Harvest's numeric id of the project."
+type = "integer"
+
+[properties.is_active]
+description = "False once the project is archived."
+type = "boolean"
+
+[properties.is_billable]
+description = "Whether the project is billable."
+type = "boolean"
+
+[properties.is_fixed_fee]
+description = "Whether the project is billed as a fixed fee."
+type = "boolean"
+
+[properties.name]
+description = "The project's name. It can change; the id does not."
+type = "string"
+
+[properties.notes]
+description = "Project notes."
+type = "string"
+
+[properties.starts_on]
+description = "The project's start date. YYYY-MM-DD."
+format = "date"
+type = "string"
+
+[properties.updated_at]
+description = "When the record last changed in Harvest. RFC 3339, in UTC."
+format = "date-time"
+type = "string"
