@@ -54,7 +54,9 @@ time_entry = doc(
     'time-entry', 'Time entry',
     ('One finished block of time one person spent on one day, on one project. The amount of time is '
      'whole minutes; start and end are optional detail. Only finished time is recorded: a running timer '
-     'is not an entry, and an app writes the entry when the timer stops.' + EXT),
+     'is not an entry, and an app writes the entry when the timer stops. Billing state is not part of it: '
+     'a sheet that tracks it also implements the extension gitsheets.io/timesheet/time-entry-billing/v1, '
+     'which defines billed and invoice; do not use those two names for anything else.' + EXT),
     ['id', 'person', 'date', 'minutes', 'project'],
     {
         'id': key('Stable identifier of this entry, unique in its sheet and never reused. Apps generate a '
@@ -89,6 +91,27 @@ time_entry = doc(
         'tags': {'type': 'array', 'uniqueItems': True,
                  'items': {'type': 'string', 'minLength': 1},
                  'description': 'Free-form labels.'},
+        'corrects': key('On a correcting entry: the id of the entry it adjusts. Recommended whenever minutes is negative, but not required: time imported from elsewhere may carry corrections with no link.'),
+        'origin': origin(),
+    },
+    {'dependencies': {'end': ['start']}},
+)
+
+# An optional extension contract: a sheet that keeps billing state on its
+# entries implements it beside time-entry/v1. It is the pattern for any
+# workflow that layers its own state onto core records.
+time_entry_billing = doc(
+    'time-entry-billing', 'Time entry billing',
+    ('Optional extension to gitsheets.io/timesheet/time-entry/v1: whether an entry has been billed, and on '
+     'which invoice. A sheet adopts it beside the core contract (implements = [time-entry/v1, '
+     'time-entry-billing/v1]) and every record must then satisfy both. The core contract says what the '
+     'time was; this says what billing did with it. It is the pattern for other workflows that layer their '
+     'own state onto time entries, such as approval or payroll export: a small contract of its own, '
+     'adopted by the sheets that want it. Rules a tool enforces, beyond this schema: an entry listed in a '
+     'sent invoice line\'s time_entries carries billed = true and names that invoice; no entry is listed on '
+     'two invoices; a billed entry is not edited, and is changed only by a correcting entry.'),
+    [],
+    {
         'billed': {'type': 'boolean',
                    'description': ('True once this time is billed. With invoice, it was billed on that '
                                    'invoice. Without invoice, it was billed outside any invoice record, for '
@@ -99,11 +122,10 @@ time_entry = doc(
                                     '(gitsheets.io/ledger/invoice/v1), or a <system>:<id> reference to an '
                                     'invoice kept elsewhere. Set only with billed = true; a billed entry '
                                     'without it was billed outside any invoice.')},
-        'corrects': key('On a correcting entry: the id of the entry it adjusts. Recommended whenever minutes is negative, but not required: time imported from elsewhere may carry corrections with no link.'),
-        'origin': origin(),
     },
-    {'dependencies': {'end': ['start'], 'invoice': {'required': ['billed'], 'properties': {'billed': {'const': True}}}}},
+    {'dependencies': {'invoice': {'required': ['billed'], 'properties': {'billed': {'const': True}}}}},
 )
+del time_entry_billing['required']
 
 person = doc(
     'person', 'Person',
@@ -171,7 +193,8 @@ done_through = doc(
      'including through is complete, including days with no entries, which count as no time. With no '
      'record, nothing is stated as finished. Rules a tool or check enforces, beyond this schema: through '
      'only moves forward in normal use; no time entry dated on or before through is added, changed or '
-     'removed except a correcting entry (one with corrects) and the billing fields billed and invoice; a '
+     'removed except a correcting entry (one with corrects) and the billing fields billed and invoice '
+     '(gitsheets.io/timesheet/time-entry-billing/v1); a '
      'period is complete for a person when through is on or after its last day.' + EXT),
     ['person', 'through'],
     {
@@ -245,7 +268,12 @@ invoice_line = {
         'period': period('The days this line covers, when they differ from the invoice period.'),
         'project': key('The project this line bills, when there is one.'),
         'time_entries': {'type': 'array', 'uniqueItems': True, 'items': {'type': 'string', 'pattern': KEY},
-                         'description': 'The time entries this line bills, by id (gitsheets.io/timesheet/time-entry/v1).'},
+                         'description': ('The time entries this line bills, by id (gitsheets.io/timesheet/time-entry/v1): the '
+                                         'lineage a producer records at billing time, when it knows which entries make up '
+                                         'the line. Once the invoice is sent, each one carries billed = true and names this '
+                                         'invoice (gitsheets.io/timesheet/time-entry-billing/v1). Leave it out when that is not known, as in an import from a system that '
+                                         'records only which invoice an entry was billed on: the entries still name the '
+                                         'invoice.')},
         'refs': {'type': 'array', 'uniqueItems': True, 'items': {'type': 'string', 'pattern': ORIGIN},
                  'description': 'Other things this line bills, as <system>:<id> references (an expense, a milestone).'},
     },
@@ -290,7 +318,8 @@ invoice = doc(
 out = sys.argv[1]
 os.makedirs(out, exist_ok=True)
 for n, d in [('time-entry', time_entry), ('person', person), ('client', client), ('project', project),
-             ('task', task), ('done-through', done_through), ('rate', rate), ('invoice', invoice)]:
+             ('task', task), ('done-through', done_through), ('rate', rate), ('invoice', invoice),
+             ('time-entry-billing', time_entry_billing)]:
     with open(os.path.join(out, f'{n}.v1.json'), 'w') as fh:
         json.dump(d, fh, indent=2, sort_keys=True)
         fh.write('\n')
