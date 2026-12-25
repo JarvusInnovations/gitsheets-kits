@@ -191,6 +191,7 @@ The rates on Harvest's assignment and user records are not used: they hold only 
 | `discount_amount` | a negative line, "Discount" | So that subtotal plus tax is the total |
 | `tax_amount` + `tax2_amount` | `tax` | Cents |
 | `amount` | `total` | Cents; `subtotal` is the sum of the lines |
+| `amount` < 0 | `kind = "credit"` | Harvest has no credit-note type: an invoice with a negative total is one. Its lines keep their negative frozen amounts. Harvest records no invoice a credit offsets (its `retainer_id` names a retainer, not an invoice), so `credits` is never set. |
 | `state` | `status`; `x_harvest.state` | `draft` stays `draft`; `open`, `paid` and `closed` were issued, so they are `sent`. Paid is derived in the ledger, so `paid_date` goes to `x_harvest.paid_on`. |
 | `subject`, `purchase_order`, `payment_term`, `retainer_id`, `estimate_id`, timestamps | `x_harvest.*` | |
 | the PDF | attachment `invoice.pdf` | With `load.sh --pdfs <mirror-repo>` |
@@ -209,7 +210,7 @@ The rates on Harvest's assignment and user records are not used: they hold only 
 | `billed_without_invoice` | Billed by hand in Harvest: `billed = true` and no `invoice` |
 | `locked_for_other_reasons` | Locked in Harvest by an archived project or a closed period, not by approval or billing; kept in `x_harvest.is_locked` |
 | `billable_entry_without_rate_snapshot` | Billable entries Harvest stamped no rate on; they get no Rate |
-| `invoice_negative_total_not_mapped` | Credit notes. A negative invoice is a ledger credit, not an Invoice. |
+| `invoice_credit_notes_mapped` | Harvest invoices with a negative total, mapped as credit notes (`kind = "credit"`) |
 | `line_unit_price_not_whole_cents` | Lines whose unit price has fractions of a cent; `unit_amount` is rounded, `amount` stays exact |
 | `*_key_collisions`, `key_shortened_from_long_name` | Keys that got a suffix, or were shortened |
 | `entry_task_missing`, `project_client_missing`, `entry_client_differs_from_project_client` | References the mirror cannot resolve |

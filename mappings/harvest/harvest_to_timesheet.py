@@ -298,20 +298,26 @@ def derive_rates(entries, projects, person_key, project_key, task_key, existing)
     return out
 
 
+def is_credit(r):
+    """Harvest has no credit-note type: a credit note is an invoice whose
+    total is negative."""
+    return Decimal(str(r['amount'])) < 0
+
+
 def invoice_keys(invoices, existing):
-    """Keys for the invoices that map (a negative total is a credit, not an
-    invoice), from the invoice number."""
-    positive = [r for r in invoices if Decimal(str(r['amount'])) >= 0]
-    ISSUES['invoice_negative_total_not_mapped'] += len(invoices) - len(positive)
-    return positive, existing.keys('invoices', positive, 'invoices', lambda r: slugify(r['number']))
+    """Keys for every invoice, credit notes included, from the invoice number."""
+    return existing.keys('invoices', invoices, 'invoices', lambda r: slugify(r['number']))
 
 
-def map_invoices(positive, inv_key, mirror, client_key, project_key):
+def map_invoices(invoices, inv_key, mirror, client_key, project_key):
     """Harvest invoices as ledger invoice records. Harvest records which
     invoice billed a time entry, never which line, so no line names time
-    entries: each entry names its invoice instead."""
+    entries: each entry names its invoice instead. A negative total is a
+    credit note (kind = credit); Harvest records no invoice it offsets, so
+    credits is never set (retainer_id, when present, names a retainer, not an
+    invoice, and is kept in x_harvest)."""
     out, pdfs = [], []
-    for r in sorted(positive, key=lambda r: r['id']):
+    for r in sorted(invoices, key=lambda r: r['id']):
         lines = []
         for li in r.get('line_items', []):
             line = drop_none({
@@ -336,8 +342,12 @@ def map_invoices(positive, inv_key, mirror, client_key, project_key):
         total = cents(r['amount'], 'total_not_whole_cents')
         if subtotal + tax != total:
             ISSUES['invoice_total_ne_subtotal_plus_tax'] += 1
+        credit = is_credit(r)
+        if credit:
+            ISSUES['invoice_credit_notes_mapped'] += 1
         rec = drop_none({
             'id': inv_key[r['id']],
+            'kind': 'credit' if credit else None,
             'number': r['number'],
             'customer': client_key.get(r['client_id']),
             # A Harvest draft was never issued; every other state was.
@@ -398,7 +408,10 @@ def main(repo, out, branch=None, negative_hours='carry', existing_repo=None, exi
     project_key = ex.keys('projects', projects, 'projects', lambda r: slugify(r['name']))
     task_key = ex.keys('tasks', tasks, 'tasks', lambda r: slugify(r['name']))
     entry_key = ex.keys('time-entries', entries, 'time_entries', lambda e: f"{SYSTEM}-{e['id']}")
-    positive_invoices, inv_key = invoice_keys(invoices, exl)
+    inv_key = invoice_keys(invoices, exl)
+    # An invoice with no line items and no discount has no lines and does not map.
+    mapped_invoice = {r['id'] for r in invoices
+                      if r.get('line_items') or Decimal(str(r.get('discount_amount', 0))) != 0}
 
     people = []
     for u in users:
@@ -544,8 +557,9 @@ def main(repo, out, branch=None, negative_hours='carry', existing_repo=None, exi
             'billable': e.get('billable'),
             # billed with no invoice: billed outside any invoice record (marked billed by hand).
             'billed': e.get('is_billed'),
-            # The ledger invoice's id when the invoice maps; otherwise a reference to Harvest's.
-            'invoice': (inv_key.get(e['invoice_id']) or origin('invoices', e['invoice_id'])) if e.get('invoice_id') else None,
+            # Billing extension: the ledger invoice's id when the invoice maps; otherwise a reference to Harvest's.
+            'invoice': ((inv_key[e['invoice_id']] if e['invoice_id'] in mapped_invoice else origin('invoices', e['invoice_id']))
+                        if e.get('invoice_id') else None),
             'origin': origin('time_entries', e['id']),
             'x_harvest': drop_none({
                 'approval_status': e.get('approval_status'),
@@ -588,7 +602,7 @@ def main(repo, out, branch=None, negative_hours='carry', existing_repo=None, exi
 
     customers = [drop_none({'id': client_key[r['id']], 'name': r['name'], 'origin': origin('clients', r['id'])})
                  for r in clients]
-    out_invoices, pdfs = map_invoices(positive_invoices, inv_key, mirror, client_key, project_key)
+    out_invoices, pdfs = map_invoices(invoices, inv_key, mirror, client_key, project_key)
     issues['invoice_pdf_available'] += len(pdfs)
 
     sheets = [('people', people), ('clients', out_clients), ('projects', out_projects),

@@ -9,7 +9,8 @@
 #    validate, hours become whole minutes, running, zero and sub-minute
 #    entries are skipped, the rates reproduce every stamped entry's rate and
 #    invent none, entries name their invoice and no line names entries
-# 2. the invoice back-test: the mapped invoice equals Harvest's to the cent
+# 2. the invoice back-test: the mapped invoice and the credit note equal
+#    Harvest's to the cent
 # 3. mapping twice gives byte-identical output
 # 4. --negative-hours refuse leaves negative entries out and lists them
 # 5. a mirror that does not validate is refused, and nothing is written
@@ -52,15 +53,18 @@ check "billed by hand: billed, no invoice" "grep -qx 'billed = true' '$ts/ana-li
 check "every stamped entry's rate reproduced" "[ \"\$(r '.issues.rate_check_matches_snapshot')\" = 5 ]"
 check "no rate invented for an unstamped billable entry" "[ \"\$(r '.issues.rate_check_unstamped_billable_left_unpriced')\" = 1 ] && [ \"\$(r '.issues.rate_check_unstamped_billable_priced_by_resolution // 0')\" = 0 ]"
 check "no invoice line names time entries (Harvest never says which line)" "! grep -q time_entries '$work/a/invoices.jsonl' && ! grep -rq unattributed '$work/a/ledger/invoices'"
+check "the credit note maps, kind credit, negative line and total" "grep -qx 'kind = \"credit\"' '$work/a/ledger/invoices/acme-corporation/2026-015.toml' && grep -qx 'total = -25000' '$work/a/ledger/invoices/acme-corporation/2026-015.toml' && grep -qx 'amount = -25000' '$work/a/ledger/invoices/acme-corporation/2026-015.toml' && ! grep -q '^credits' '$work/a/ledger/invoices/acme-corporation/2026-015.toml' && [ \"\$(r '.issues.invoice_credit_notes_mapped')\" = 1 ]"
+check "every entry carries the billing extension" "[ \$(grep -rlx 'billed = \(true\|false\)' '$ts' | wc -l) -eq 7 ]"
 check "entries name the ledger invoice" "grep -q '^invoice = \"2026-014\"' '$ts/ana-lima/2026/03/02/harvest-5001.toml'"
 check "approval state kept as an extension" "grep -q '^approval_status = \"approved\"' '$ts/ana-lima/2026/03/02/harvest-5001.toml'"
+check "the imported ledger and timesheet pass check_billing" "python3 -I '$here/../../../tools/check_billing.py' '$work/a/repo' '$work/a/ledger' | tail -1 | grep -qx 'billing: ok'"
 out=$("$here/../compare.sh" "$work/a")
 check "compare: rollups fresh and no drift" "grep -q '^result: fresh' <<<\"\$out\" && grep -qE '^total +10 +7 +1995(\\.0+)? +7 +1995 +0$' <<<\"\$out\""
 
 echo "== 2. invoice back-test"
 out=$(python3 -I "$here/../backtest_invoices.py" "$work/a/repo" "$work/a/ledger" --mirror "$work/mirror" --all)
-check "the mapped invoice equals Harvest's to the cent" "grep -q 'total matches to the cent: *1 (100%)' <<<\"\$out\" && grep -q 'with any mismatch: *0 (0%)' <<<\"\$out\""
-check "drafted from its time entries, exactly" "grep -q 'exact total from time x rate: *1 (100%)' <<<\"\$out\""
+check "both mapped invoices, the credit note too, equal Harvest's to the cent" "grep -q 'total matches to the cent: *2 (100%)' <<<\"\$out\" && grep -q 'with any mismatch: *0 (0%)' <<<\"\$out\" && grep -q 'credit notes matching to the cent: 1 of 1' <<<\"\$out\""
+check "the invoice drafted from its time entries exactly; the credit note not drafted" "grep -q 'exact total from time x rate: *1 (50%)' <<<\"\$out\" && grep -q 'credit notes (not drafted): *1 (50%)' <<<\"\$out\""
 
 echo "== 3. deterministic"
 python3 -I "$map" "$work/mirror" "$work/b" > /dev/null
