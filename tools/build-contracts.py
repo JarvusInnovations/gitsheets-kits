@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Author the Timesheet v1 contract documents as interchange JSON.
+"""Author the contract documents (Timesheet v1, Rate v1, Invoice v1) as interchange JSON.
 
 Run: python3 -I tools/build-contracts.py <outdir>   (or tools/vendor-contracts.sh)
 Each document is then adopted with `gitsheets contracts adopt`, which renders
@@ -8,6 +8,8 @@ the canonical TOML that is the published, identity-bearing form.
 import json, os, sys
 
 HOST = 'gitsheets.io/timesheet'
+LEDGER = 'gitsheets.io/ledger'
+CURRENCY = '^[A-Z]{3}$'
 KEY = '^[a-z0-9]+(-[a-z0-9]+)*$'
 ORIGIN = '^[a-z][a-z0-9+.-]*:[^\\s]+$'
 
@@ -31,10 +33,10 @@ def active():
     return {'type': 'boolean', 'description': 'False when the record is archived and should not be offered for new time. Absent means active.'}
 
 
-def doc(name, title, description, required, properties, extra=None):
+def doc(name, title, description, required, properties, extra=None, host=HOST):
     d = {
         '$schema': 'http://json-schema.org/draft-07/schema#',
-        '$id': f'https://{HOST}/{name}/v1',
+        '$id': f'https://{host}/{name}/v1',
         'title': title,
         'description': description,
         'type': 'object',
@@ -50,9 +52,9 @@ EXT = (' Fields not defined here are allowed; name your own with an x_ prefix '
 
 time_entry = doc(
     'time-entry', 'Time entry',
-    ('One block of time one person spent on one day. The amount of time is seconds; start and end '
-     'are optional detail. A record with start and no end and no seconds is a running timer.' + EXT),
-    ['id', 'person', 'date'],
+    ('One finished block of time one person spent on one day. The amount of time is seconds; '
+     'start and end are optional detail.' + EXT),
+    ['id', 'person', 'date', 'seconds'],
     {
         'id': key('Stable identifier of this entry, unique in its sheet and never reused. Apps generate a '
                   'lowercase ULID; importers may derive one from the source id (harvest-123).'),
@@ -63,44 +65,37 @@ time_entry = doc(
                                  'the work ran past midnight.')},
         'seconds': {'type': 'integer',
                     'description': ('How much time, in whole seconds (one hour is 3600). This is the '
-                                    'amount that is totalled, approved and billed; when start and end are '
-                                    'also present it may be less than end minus start (breaks). Negative '
-                                    'only on a correcting entry that reverses time already counted. '
-                                    'May be absent only while a timer is running; on a running timer it '
-                                    'is the time already counted before the current run.')},
+                                    'amount that is totalled and billed; when start and end are also '
+                                    'present it may be less than end minus start (breaks). Negative only on '
+                                    'a correcting entry that reverses time already counted; such an entry '
+                                    'should name the entry it adjusts in corrects.')},
         'start': {'type': 'string', 'format': 'date-time',
-                  'description': 'When the work started, as an RFC 3339 instant with its UTC offset (2027-01-04T09:00:00-05:00). Optional.'},
+                  'description': ('When the work began, as an RFC 3339 instant with its UTC offset '
+                                  '(2027-01-04T09:00:00-05:00). Optional. On its own it says only that the '
+                                  'work began at that time.')},
         'end': {'type': 'string', 'format': 'date-time',
-                'description': 'When the work stopped, RFC 3339 with offset. Requires start. Absent with start present means the timer is running.'},
+                'description': 'When the work stopped, RFC 3339 with offset. Optional; requires start.'},
         'project': key('The project the time was spent on: the id of a project record. Optional in the contract; an organisation may require it in its own sheet schema.'),
         'task': key('What kind of work it was: the id of a task record. Optional.'),
         'notes': {'type': 'string', 'description': 'Free-text description of the work, as the person wrote it.'},
         'billable': {'type': 'boolean',
                      'description': ('Whether this time may be charged to a client. Absent means not '
-                                     'stated (treat as not billable). Rates and amounts are out of scope '
-                                     'for this contract.')},
+                                     'stated (treat as not billable). What it is charged at is a rate '
+                                     '(gitsheets.io/timesheet/rate/v1), never part of the entry.')},
         'tags': {'type': 'array', 'uniqueItems': True,
                  'items': {'type': 'string', 'minLength': 1},
                  'description': 'Free-form labels.'},
-        'status': {'type': 'string', 'enum': ['open', 'submitted', 'approved', 'rejected'],
-                   'description': ('Where the entry is in review. open (the default when absent): the '
-                                   'person may still change it. submitted: sent for approval. approved: '
-                                   'accepted, and should not be edited. rejected: sent back to the person.')},
         'billed': {'type': 'boolean',
-                   'description': ('True once this time has been put on an invoice. A billed entry should '
-                                   'not be edited; change it with a correcting entry instead.')},
+                   'description': ('True once this time is on an invoice. A billed entry should not be '
+                                   'edited; change it with a correcting entry instead.')},
         'invoice': {'type': 'string', 'minLength': 1,
-                    'description': 'A reference to the invoice this time was billed on, in the same <system>:<id> form as origin, or any identifier the organisation uses. Optional; billed can be true without it.'},
-        'corrects': key('On a correcting entry: the id of the entry it adjusts.'),
+                    'description': ('The invoice this time was billed on: the id of an invoice record '
+                                    '(gitsheets.io/ledger/invoice/v1), or a <system>:<id> reference to an '
+                                    'invoice kept elsewhere. Optional; billed can be true without it.')},
+        'corrects': key('On a correcting entry: the id of the entry it adjusts. Recommended whenever seconds is negative, but not required: time imported from elsewhere may carry corrections with no link.'),
         'origin': origin(),
     },
-    {
-        # A running timer (start, no end) is the only record allowed to omit seconds.
-        # if/else rather than anyOf so a failure reads "seconds is a required property".
-        'if': {'required': ['start'], 'not': {'required': ['end']}},
-        'else': {'required': ['seconds']},
-        'dependencies': {'end': ['start']},
-    },
+    {'dependencies': {'end': ['start']}},
 )
 
 person = doc(
@@ -162,9 +157,113 @@ task = doc(
     },
 )
 
+
+def date(desc):
+    return {'type': 'string', 'format': 'date', 'description': desc}
+
+
+def currency():
+    return {'type': 'string', 'pattern': CURRENCY,
+            'description': 'ISO 4217 currency code in capitals (USD, EUR). Every amount on the record is in this currency.'}
+
+
+def minor(desc, minimum=None):
+    d = {'type': 'integer', 'description': desc + ' Integer minor units of the currency (cents for USD: 1250 is 12.50).'}
+    if minimum is not None:
+        d['minimum'] = minimum
+    return d
+
+
+def period(desc):
+    return {'type': 'object', 'required': ['start', 'end'], 'description': desc,
+            'properties': {'start': date('First day covered, YYYY-MM-DD.'),
+                           'end': date('Last day covered, YYYY-MM-DD (inclusive).')}}
+
+
+rate = doc(
+    'rate', 'Rate',
+    ('What one hour of billable time is charged at, from a date, for a scope. A rate names any of '
+     'project, task and person; the ones it leaves out match everything, so a rate with none of them is '
+     'the default for all time. To price a billable time entry, take the rates whose dates cover the '
+     "entry's date and whose every named scope matches the entry, then pick the most specific: a rate "
+     'naming more of project, task and person beats one naming fewer; between rates naming the same number, '
+     'one naming project beats one that does not, then one naming task; between rates with the same '
+     'scope, the later starts_on wins. Two rates with the same scope and the same starts_on are a data '
+     'error. An entry with no matching rate has no price.' + EXT),
+    ['id', 'amount', 'currency'],
+    {
+        'id': key('Stable identifier of this rate (ana-2027 or acme-website-rebuild-design).'),
+        'amount': minor('The charge for one hour.', minimum=0),
+        'currency': currency(),
+        'project': key('Applies only to time on this project: the id of a project record.'),
+        'task': key('Applies only to time with this task: the id of a task record.'),
+        'person': key('Applies only to time recorded by this person: the id of a person record.'),
+        'starts_on': date('First day the rate applies, YYYY-MM-DD. Absent: since always.'),
+        'ends_on': date('Last day the rate applies, YYYY-MM-DD (inclusive). Absent: until replaced. A later rate with the same scope replaces it from its own starts_on whether or not this is set.'),
+        'notes': {'type': 'string', 'description': 'Why this rate exists, for people.'},
+        'origin': origin(),
+    },
+)
+
+invoice_line = {
+    'type': 'object',
+    'required': ['description', 'amount'],
+    'description': 'One line of the invoice.',
+    'properties': {
+        'description': {'type': 'string', 'minLength': 1, 'description': 'What the line charges for, as the customer reads it.'},
+        'quantity': {'type': 'number', 'description': 'How many units, for example 12.5 (hours). Optional for a flat charge.'},
+        'unit': {'type': 'string', 'minLength': 1, 'description': 'What quantity counts: hour, day, month, each.'},
+        'unit_amount': minor('The charge for one unit.'),
+        'amount': minor('The line total, and the amount that counts: normally quantity times unit_amount, rounded half up to a whole minor unit. Negative for a deduction shown on the invoice, such as a discount or a prepayment drawn down.'),
+        'period': period('The days this line covers, when they differ from the invoice period.'),
+        'project': key('The project this line bills, when there is one.'),
+        'time_entries': {'type': 'array', 'uniqueItems': True, 'items': {'type': 'string', 'pattern': KEY},
+                         'description': 'The time entries this line bills, by id (gitsheets.io/timesheet/time-entry/v1).'},
+        'refs': {'type': 'array', 'uniqueItems': True, 'items': {'type': 'string', 'pattern': ORIGIN},
+                 'description': 'Other things this line bills, as <system>:<id> references (an expense, a milestone).'},
+    },
+}
+
+invoice = doc(
+    'invoice', 'Invoice',
+    ('A bill to a customer. The ledger owns invoice records; any producer (a timesheet tool, an invoice '
+     'generator, a person) submits one as a draft, and it becomes sent when it is issued. A sent invoice '
+     'is not edited: a correction is a new invoice or a ledger journal. Whether it is paid is derived '
+     'from the ledger transactions that settle it, never stored. The rendered document the customer '
+     'received is a gitsheets attachment on the record named invoice.pdf.' + EXT),
+    ['id', 'customer', 'status', 'currency', 'lines', 'subtotal', 'tax', 'total'],
+    {
+        'id': key('Stable identifier, never renamed. Ledger transactions settle the invoice by this id.'),
+        'number': {'type': 'string', 'minLength': 1, 'description': 'The invoice number the customer sees. Required once sent. May equal id.'},
+        'customer': key('Who is billed: the id of a customer record in the ledger.'),
+        'project': key('The project the invoice is for, when it is for one.'),
+        'status': {'type': 'string', 'enum': ['draft', 'sent', 'void'],
+                   'description': ('draft: submitted, not yet issued; may change. sent: issued to the customer; '
+                                   'frozen. void: cancelled after issue; kept, and counts nowhere.')},
+        'issued_on': date('The invoice date, YYYY-MM-DD. Required once sent.'),
+        'due_on': date('When payment is due, YYYY-MM-DD. Required once sent.'),
+        'sent_on': date('When it was sent to the customer, YYYY-MM-DD, if different from issued_on.'),
+        'period': period('The days the invoice covers.'),
+        'currency': currency(),
+        'lines': {'type': 'array', 'minItems': 1, 'items': invoice_line,
+                  'description': 'What is charged, in order.'},
+        'subtotal': minor('The sum of the line amounts.'),
+        'tax': minor('Total tax charged; 0 when none.', minimum=0),
+        'total': minor('What the customer owes: subtotal plus tax. Never negative: money owed back to a customer is a credit, recorded in the ledger, not an invoice.', minimum=0),
+        'notes': {'type': 'string', 'description': 'Text printed on the invoice for the customer.'},
+        'origin': origin(),
+    },
+    {
+        'if': {'properties': {'status': {'const': 'draft'}}},
+        'else': {'required': ['number', 'issued_on', 'due_on']},
+    },
+    host=LEDGER,
+)
+
 out = sys.argv[1]
 os.makedirs(out, exist_ok=True)
-for n, d in [('time-entry', time_entry), ('person', person), ('client', client), ('project', project), ('task', task)]:
+for n, d in [('time-entry', time_entry), ('person', person), ('client', client), ('project', project),
+             ('task', task), ('rate', rate), ('invoice', invoice)]:
     with open(os.path.join(out, f'{n}.v1.json'), 'w') as fh:
         json.dump(d, fh, indent=2, sort_keys=True)
         fh.write('\n')

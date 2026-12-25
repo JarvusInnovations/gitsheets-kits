@@ -3,8 +3,9 @@
 #
 # Renders each contract as JSON, adopts it with `gitsheets contracts adopt` in a
 # throwaway repository (adopt is what produces the canonical, identity-bearing
-# TOML), and copies the results to contracts/ and to the example repository's
-# vendored copies under timesheet/.gitsheets/contracts/.
+# TOML), and copies the results to contracts/ and to each example repository's
+# vendored copies: timesheet/ gets gitsheets.io/timesheet/*, ledger/ gets
+# gitsheets.io/ledger/*.
 #
 # Published versions are immutable: run this only while a version is unreleased.
 set -euo pipefail
@@ -17,18 +18,22 @@ python3 -I "$here/tools/build-contracts.py" "$work/json" >/dev/null
 mkdir "$work/repo"
 cd "$work/repo"
 git init -q -b main
-git -c user.name=vendor -c user.email=vendor@example.invalid commit -q --allow-empty -m init
+export GIT_AUTHOR_NAME=vendor GIT_AUTHOR_EMAIL=vendor@example.invalid
+export GIT_COMMITTER_NAME=vendor GIT_COMMITTER_EMAIL=vendor@example.invalid
+git commit -q --allow-empty -m init
 for f in "$work"/json/*.json; do
-  GIT_AUTHOR_NAME=vendor GIT_AUTHOR_EMAIL=vendor@example.invalid \
-  GIT_COMMITTER_NAME=vendor GIT_COMMITTER_EMAIL=vendor@example.invalid \
-    $SHEETS_CLI contracts adopt "$f" >/dev/null
+  $SHEETS_CLI contracts adopt "$f" >/dev/null
 done
 git checkout -q HEAD -- .
 src=.gitsheets/contracts/gitsheets.io
-for dest in "$here/contracts" "$here/timesheet/.gitsheets/contracts"; do
-  rm -rf "$dest/gitsheets.io"
+rm -rf "$here/contracts/gitsheets.io"
+mkdir -p "$here/contracts"
+cp -R "$src" "$here/contracts/"
+for kit in timesheet ledger; do
+  dest="$here/$kit/.gitsheets/contracts/gitsheets.io"
+  rm -rf "$dest"
   mkdir -p "$dest"
-  cp -R "$src" "$dest/"
+  cp -R "$src/$kit" "$dest/"
 done
 # sources.toml is tool-managed provenance holding local paths: never copied.
 ( cd "$here" && find contracts -name '*.toml' | sort )
