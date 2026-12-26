@@ -1,0 +1,40 @@
+name: checks
+
+on:
+  pull_request:
+  push:
+    branches: [develop]
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    env:
+      GIT_AUTHOR_NAME: ci
+      GIT_AUTHOR_EMAIL: ci@example.invalid
+      GIT_COMMITTER_NAME: ci
+      GIT_COMMITTER_EMAIL: ci@example.invalid
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+
+      - name: Install gitsheets 2.21+
+        run: npm install --global 'gitsheets@^2.21' 'gitsheets-axi@^2.21'
+
+      - name: Validate the kits
+        run: scripts/validate.sh
+
+      - name: Markdown sheet test
+        run: tests/test_markdown_sheet.sh
+
+      - name: Harvest re-import test
+        run: mappings/harvest/tests/test_reimport.sh
