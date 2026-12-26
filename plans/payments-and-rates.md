@@ -1,6 +1,7 @@
 ---
-status: in-progress
+status: done
 depends: []
+pr: 5
 specs:
   - specs/payments-and-rates.md
 ---
@@ -28,14 +29,14 @@ Out: a journal-entry contract for write-offs; importing Harvest's dated default 
 
 ## Validation
 
-- [ ] Every record of `invoice-payments` and `user-cost-rates` in a real mirror validates against the new vendor contracts (counts in the PR)
-- [ ] The fixture validates against all eleven vendor contracts, and broken records are tallied
-- [ ] `scripts/validate.sh`, `mappings/harvest/tests/test_reimport.sh` and `tests/test_markdown_sheet.sh` pass
-- [ ] The example payments and cost rates conform, and invalid ones are refused
-- [ ] `tools/check_payments.py` and `tools/check_rates.py` pass their tests
-- [ ] The mapping carries every payment of a mapped invoice, and payments reconcile with the vendor's paid amounts (counts in the PR)
-- [ ] The rate-lookup outcomes over the real mirror's entries are counted (in the PR)
-- [ ] The sync fetches payments and cost rates from canned pages, GET only, and keeps dry run and the watermark
+- [x] Every record of `invoice-payments` and `user-cost-rates` in a real mirror validates against the new vendor contracts (counts in the PR)
+- [x] The fixture validates against all eleven vendor contracts, and broken records are tallied
+- [x] `scripts/validate.sh`, `mappings/harvest/tests/test_reimport.sh` and `tests/test_markdown_sheet.sh` pass
+- [x] The example payments and cost rates conform, and invalid ones are refused
+- [x] `tools/check_payments.py` and `tools/check_rates.py` pass their tests
+- [x] The mapping carries every payment of a mapped invoice, and payments reconcile with the vendor's paid amounts (counts in the PR)
+- [x] The rate-lookup outcomes over the real mirror's entries are counted (in the PR)
+- [x] The sync fetches payments and cost rates from canned pages, GET only, and keeps dry run and the watermark
 
 ## Risks / unknowns
 
@@ -44,4 +45,13 @@ Out: a journal-entry contract for write-offs; importing Harvest's dated default 
 
 ## Notes
 
+- Real mirror, counts only: 1,652 of 1,652 payments and 162 of 162 cost rates validate against the vendor contracts, and every invoice still validates with `due_amount` required. All 1,652 payments map; on all 1,528 invoices the mapped payments equal the vendor's paid amount to the cent. Of 108,602 mapped entries, 64,734 of 66,971 billable entries get one billable rate (2,237 none, 0 ambiguous) and 106,967 entries get one cost rate (1,635 none, 0 ambiguous). The checks ran in memory through `build()`, so no record was written anywhere.
+- The cost-rate history gives back every stamped cost rate. Today's single value per person would miss about a third of them.
+- The vendor's `company` record became a third vendor contract, because cost rates carry no currency.
+- `specs/` and `plans/` did not exist before this plan.
+
 ## Follow-ups
+
+- Issue to file: a journal-entry contract, so a written-off invoice can be settled in the ledger.
+- Issue to file: mirror the vendor's dated default billable rates (`/v2/users/{id}/billable_rates`) and map them as person-scoped rates.
+- Issue to file: `--reconcile` for the child sheets.
