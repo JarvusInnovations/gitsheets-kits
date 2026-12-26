@@ -60,7 +60,8 @@ from decimal import Decimal, ROUND_HALF_UP
 HERE = os.path.dirname(os.path.abspath(__file__))
 VALIDATE = os.path.join(HERE, 'validate-mirror.sh')
 sys.path.insert(0, os.path.join(HERE, '..', '..', 'tools'))
-from draft_invoices import Rates, read_records  # noqa: E402
+from draft_invoices import read_records  # noqa: E402
+from rates import AMBIGUOUS, ONE, CostRates, Rates  # noqa: E402
 
 SYSTEM = 'harvest'
 MAX_SLUG = 60
