@@ -7,21 +7,23 @@ writes one draft invoice per customer for a period, as JSON Lines ready for
 `gitsheets upsert invoices -` in a ledger repository.
 
     python3 -I tools/draft_invoices.py timesheet/ --from 2027-01-01 --to 2027-01-31 \
-        [--customer acme] [--group project-task] [--round-up-minutes 0] [--include-billed]
+        [--customer acme] [--group project-task] [--round-up-minutes 0]
         [--require-done-through]
 
 What goes on a draft:
 
 - Every time entry dated in the period whose project belongs to the customer
-  (the project's client), that is billable, and that is not yet billed
-  (unless --include-billed). Correcting entries (negative minutes) are
-  included and net out inside their line.
+  (the project's client), that is billable, and that is not yet billed.
+  Correcting entries (negative minutes) are included and net out inside
+  their line. Time already billed is never priced again: its rate is on the
+  invoice line that billed it (tools/rates.py, BilledRates).
 - Each entry is priced with the rate the Rate contract's resolution order
   picks for it (tools/rates.py). An entry with no rate, or whose rate is
   ambiguous, is left off and reported.
 - Entries are grouped into lines by --group: project, project-task (the
   default), person, entry (one line per entry) or all (one line). Entries
-  in one group with different rates make one line per rate.
+  in one group with different rates make one line per rate: a line that
+  lists time entries has a single rate.
 - quantity is the entries' minutes as hours, rounded half up to 0.01;
   amount is quantity times the rate, rounded half up to a whole minor unit.
   --round-up-minutes N first rounds each entry up to a multiple of N
@@ -137,54 +139,32 @@ def group_key(group, e):
     return (None, None, None, None)
 
 
-def draft(ts, date_from, date_to, customer=None, group='project-task', round_up_minutes=0,
-          include_billed=False, entry_filter=None):
-    """Draft invoices for a period. ts is the dict load_timesheet returns.
-    entry_filter, if given, is a predicate an entry must also pass."""
-    projects = {p['id']: p for p in ts['projects']}
-    names = {
-        'projects': {k: v['name'] for k, v in projects.items()},
+def names_of(ts):
+    return {
+        'projects': {p['id']: p['name'] for p in ts['projects']},
         'tasks': {t['id']: t['name'] for t in ts['tasks']},
         'people': {p['id']: p['name'] for p in ts['people']},
     }
-    rates = ts['rate_index']
-    skipped = collections.Counter()
-    # customer -> currency -> (group key, rate id) -> [entries]
+
+
+def build_invoices(priced, names, date_from, date_to, group='project-task', round_up_minutes=0):
+    """Draft invoices from priced entries. priced is a list of (customer,
+    entry, rate), where rate is a dict with amount and currency. Entries are
+    grouped into lines by group, with one line per rate within a group."""
+    # customer -> currency -> (group key, unit amount) -> [entries]
     buckets = collections.defaultdict(lambda: collections.defaultdict(lambda: collections.defaultdict(list)))
-    rate_of = {}
-    for e in ts['entries']:
-        if not (date_from <= e['date'] <= date_to):
-            continue
-        if entry_filter and not entry_filter(e):
-            continue
-        if not e.get('billable'):
-            continue
-        if e.get('billed') and not include_billed:
-            skipped['already_billed'] += 1
-            continue
-        client = projects.get(e.get('project'), {}).get('client')
-        if not client:
-            skipped['no_customer'] += 1
-            continue
-        if customer and client != customer:
-            continue
-        outcome, r = rates.lookup(e)
-        if not r:
-            skipped['ambiguous_rate' if outcome == 'ambiguous' else 'no_rate'] += 1
-            continue
-        rate_of[r['id']] = r
-        buckets[client][r['currency']][(group_key(group, e), r['id'])].append(e)
+    for client, e, r in priced:
+        buckets[client][r['currency']][(group_key(group, e), r['amount'])].append(e)
 
     invoices = []
     for client in sorted(buckets):
         for cur in sorted(buckets[client]):
             lines = []
-            for (key, rid) in sorted(buckets[client][cur], key=lambda k: (tuple(x or '' for x in k[0]), k[1])):
-                es = buckets[client][cur][(key, rid)]
+            for (key, unit) in sorted(buckets[client][cur], key=lambda k: (tuple(x or '' for x in k[0]), k[1])):
+                es = buckets[client][cur][(key, unit)]
                 mins = sum(entry_minutes(e, round_up_minutes) for e in es)
                 if mins == 0:
                     continue
-                unit = rate_of[rid]['amount']
                 qty = half_up(Decimal(mins) / 60, '0.01')
                 line = {
                     'description': describe(group, key, names, es),
@@ -212,7 +192,39 @@ def draft(ts, date_from, date_to, customer=None, group='project-task', round_up_
                 'tax': 0,
                 'total': subtotal,
             })
-    return invoices, skipped
+    return invoices
+
+
+def draft(ts, date_from, date_to, customer=None, group='project-task', round_up_minutes=0, entry_filter=None):
+    """Draft invoices for a period from billable time not yet billed, priced
+    from Rate records. ts is the dict load_timesheet returns. entry_filter, if
+    given, is a predicate an entry must also pass."""
+    projects = {p['id']: p for p in ts['projects']}
+    rates = ts['rate_index']
+    skipped = collections.Counter()
+    priced = []
+    for e in ts['entries']:
+        if not (date_from <= e['date'] <= date_to):
+            continue
+        if entry_filter and not entry_filter(e):
+            continue
+        if not e.get('billable'):
+            continue
+        if e.get('billed'):
+            skipped['already_billed'] += 1
+            continue
+        client = projects.get(e.get('project'), {}).get('client')
+        if not client:
+            skipped['no_customer'] += 1
+            continue
+        if customer and client != customer:
+            continue
+        outcome, r = rates.lookup(e)
+        if not r:
+            skipped['ambiguous_rate' if outcome == 'ambiguous' else 'no_rate'] += 1
+            continue
+        priced.append((client, e, r))
+    return build_invoices(priced, names_of(ts), date_from, date_to, group, round_up_minutes), skipped
 
 
 def load_timesheet(repo):
@@ -230,7 +242,6 @@ def main(argv=None):
     ap.add_argument('--customer', help='one customer (client id); default all')
     ap.add_argument('--group', choices=GROUPS, default='project-task')
     ap.add_argument('--round-up-minutes', type=int, default=0)
-    ap.add_argument('--include-billed', action='store_true')
     ap.add_argument('--require-done-through', action='store_true',
                     help="refuse unless everyone with billable time in the period is done through its last day")
     a = ap.parse_args(argv)
@@ -245,8 +256,7 @@ def main(argv=None):
         if open_:
             sys.exit(f"refused: not done through {a.date_to}: " + ', '.join(
                 f"{p} (through {through[p]})" if p in through else f"{p} (nothing stated)" for p in open_))
-    invoices, skipped = draft(ts, a.date_from, a.date_to, a.customer, a.group,
-                              a.round_up_minutes, a.include_billed)
+    invoices, skipped = draft(ts, a.date_from, a.date_to, a.customer, a.group, a.round_up_minutes)
     for inv in invoices:
         print(json.dumps(inv, sort_keys=True, ensure_ascii=False))
     print(f'drafted {len(invoices)} invoice(s); left out: '

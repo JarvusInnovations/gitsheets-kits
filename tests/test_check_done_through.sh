@@ -58,6 +58,9 @@ sed -i 's/^notes = .*$/notes = "Reworded"/' "$billed"
 expect fail "change the notes of a billed entry"
 rm "$billed"
 expect fail "remove a billed entry"
+imported=time-entries/ben/2026/12/14/harvest-1000001.toml
+sed -i 's/^amount = 15000$/amount = 16000/' "$imported"
+expect pass "change only billed_rate on an imported billed entry (a billing field)"
 f=time-entries/ana/2027/01/07/01jh5k2m4n6p8q0r2s4t6v8w0x.toml
 mkdir -p time-entries/ana/2027/01/03 && sed 's/^date = .*$/date = "2027-01-03"/' "$f" > time-entries/ana/2027/01/03/01jh5k2m4n6p8q0r2s4t6v8w0x.toml && rm "$f"
 expect fail "move an open entry back into finished time"

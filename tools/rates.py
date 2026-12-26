@@ -1,5 +1,6 @@
-"""The rate lookup rule (specs/payments-and-rates.md), for billable rates
-(gitsheets.io/timesheet/rate/v1) and cost rates (gitsheets.io/timesheet/cost-rate/v1).
+"""The rate rules (specs/payments-and-rates.md): the lookup rule for billable
+rates (gitsheets.io/timesheet/rate/v1) and cost rates (the cost_rates list on
+gitsheets.io/timesheet/person/v1), and how the rate of billed time resolves.
 
 Records are grouped by their exact scope. Within a group the current record on
 a date is the one with the latest starts_on on or before it (absent counts as
@@ -7,7 +8,12 @@ earliest); it applies unless its ends_on is before the date. A billable rate is
 the applying record of the most specific matching group, in SCOPE_ORDER; a cost
 rate is the applying record of the person's own group. A lookup gives one
 record, none, or is ambiguous: two records of the winning group tie on the
-latest starts_on. Standard library only.
+latest starts_on.
+
+Billable rates price time not yet billed. The rate of a billed entry is not
+looked up: BilledRates resolves it from the sent ledger invoice line that
+lists the entry, else the entry's billed_rate (billing extension), else it is
+unknown. Standard library only.
 """
 import collections
 
@@ -77,10 +83,14 @@ class Rates(_Groups):
 
 
 class CostRates(_Groups):
-    """Cost-rate records, one group per person."""
+    """The cost_rates lists of person records, one group per person."""
 
-    def __init__(self, cost_rates):
-        super().__init__(cost_rates, ('person',))
+    def __init__(self, people):
+        items = []
+        for p in people:
+            for i, item in enumerate(p.get('cost_rates', [])):
+                items.append(dict(item, person=p['id'], id=f"{p['id']}#{i}"))
+        super().__init__(items, ('person',))
 
     def lookup(self, person, date):
         rs = self.by_scope.get((('person',), (person,)))
@@ -93,3 +103,35 @@ class CostRates(_Groups):
 
     def resolve(self, person, date):
         return self.lookup(person, date)[1]
+
+
+LINE, ENTRY, UNKNOWN = 'line', 'entry', 'unknown'
+
+
+class BilledRates:
+    """The rate of billed time. For a billed entry (billed = true) it is, in
+    order: the unit_amount of the line of a sent ledger invoice that lists the
+    entry, in that invoice's currency; the entry's own billed_rate; unknown.
+    Built from the ledger's invoice records ([] when there is no ledger)."""
+
+    def __init__(self, invoices=()):
+        self.on_line = {}
+        for inv in invoices:
+            if inv.get('status') != 'sent':
+                continue
+            for line in inv.get('lines', []):
+                if 'unit_amount' not in line:
+                    continue
+                for eid in line.get('time_entries', []):
+                    self.on_line.setdefault(eid, {'amount': line['unit_amount'], 'currency': inv['currency']})
+
+    def resolve(self, entry):
+        """(source, rate): source is LINE, ENTRY or UNKNOWN; rate is a dict of
+        amount and currency, or None. An entry that is not billed is UNKNOWN."""
+        if entry.get('billed') is not True:
+            return UNKNOWN, None
+        if entry['id'] in self.on_line:
+            return LINE, self.on_line[entry['id']]
+        if 'billed_rate' in entry:
+            return ENTRY, entry['billed_rate']
+        return UNKNOWN, None

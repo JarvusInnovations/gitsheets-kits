@@ -7,8 +7,9 @@ the Done-through contract states but JSON Schema cannot:
 
 1. no time entry dated on or before the person's done-through date is added,
    changed or removed, unless it is a correcting entry (it has `corrects`);
-   a change to only `billed` and `invoice` (accepting or voiding an invoice)
-   is allowed;
+   a change to only the billing fields `billed`, `invoice` and `billed_rate`
+   (accepting or voiding an invoice, or an import bringing in billed
+   history) is allowed;
 2. an entry may not move from after the date to on or before it;
 3. a done-through date does not move back;
 4. a billed entry (billed = true before the change, from the billing
@@ -33,7 +34,7 @@ import tomllib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from draft_invoices import parse_markdown, sheet_config  # noqa: E402
 
-BILLING_FIELDS = {'billed', 'invoice'}
+BILLING_FIELDS = {'billed', 'invoice', 'billed_rate'}
 
 
 def git(repo, *args):
