@@ -38,3 +38,9 @@ jobs:
 
       - name: Harvest re-import test
         run: mappings/harvest/tests/test_reimport.sh
+
+      - name: Sync module library and manifests
+        run: python3 -I tests/test_sync_lib.py
+
+      - name: Sync module runner
+        run: tests/test_sync_modules.sh

@@ -1,0 +1,33 @@
+# A test double: a pull module. It shares fake-books' commands and has no push
+# entry point, so the runner must refuse to push for it.
+interface = 1
+id = "fake-pull"
+vendor = "books.example"
+direction = "pull"
+
+[commands]
+mirror = ["../fake-books/fake_books.py", "mirror"]
+validate = ["../fake-books/fake_books.py", "validate"]
+map = ["../fake-books/fake_books.py", "map"]
+
+[mirror]
+mode = "full-replace"
+sheet_configs = "../fake-books/mirror-sheets"
+
+[mirror.schemas]
+source = "generated"
+contracts = "../fake-books/schemas"
+generate = ["../fake-books/fake_books.py", "generate-schemas"]
+
+[[mirror.sheets]]
+name = "contacts"
+contract = "books.example/books/contact/v1"
+resource = "contacts"
+
+[[map.produces]]
+sheet = "customers"
+contract = "gitsheets.io/ledger/customer/v1"
+
+[[map.consumes]]
+sheet = "contacts"
+claimed_by = ["customers"]

@@ -1,0 +1,4 @@
+{
+  "contact": {"required": ["id", "display_name"], "fields": {"id": "integer", "display_name": "string", "archived": "boolean"}},
+  "invoice": {"required": ["id", "contact_id", "total"], "fields": {"id": "integer", "contact_id": "integer", "total": "integer"}}
+}

@@ -1,0 +1,19 @@
+{
+  "properties": {
+    "contact_id": {
+      "type": "integer"
+    },
+    "id": {
+      "type": "integer"
+    },
+    "total": {
+      "type": "integer"
+    }
+  },
+  "required": [
+    "id",
+    "contact_id",
+    "total"
+  ],
+  "type": "object"
+}

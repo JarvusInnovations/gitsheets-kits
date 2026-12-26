@@ -1,0 +1,44 @@
+# A test double: an invented bookkeeping vendor whose "API" is a folder of JSON
+# files ($FAKE_BOOKS_VENDOR/<sheet>/<key>.json). It is a pull-push module with
+# a full-replace mirror and schemas generated from the vendor's published
+# schema (vendor-schema.json), so the tests can exercise every part of the
+# interface without a network.
+interface = 1
+id = "fake-books"
+vendor = "books.example"
+direction = "pull-push"
+credentials = ["FAKE_BOOKS_TOKEN"]
+
+[commands]
+mirror = ["fake_books.py", "mirror"]
+validate = ["fake_books.py", "validate"]
+map = ["fake_books.py", "map"]
+push = ["fake_books.py", "push"]
+
+[mirror]
+mode = "full-replace"
+sheet_configs = "mirror-sheets"
+branch = "mirror/books"
+
+[mirror.schemas]
+source = "generated"
+contracts = "schemas"
+generate = ["fake_books.py", "generate-schemas"]
+
+[[mirror.sheets]]
+name = "contacts"
+contract = "books.example/books/contact/v1"
+resource = "contacts"
+
+[[mirror.sheets]]
+name = "invoices"
+contract = "books.example/books/invoice/v1"
+resource = "contacts/{contact_id}/invoices"
+
+[[map.produces]]
+sheet = "customers"
+contract = "gitsheets.io/ledger/customer/v1"
+
+[[map.consumes]]
+sheet = "contacts"
+claimed_by = ["customers"]
