@@ -1,0 +1,7 @@
+[gitsheet]
+root = 'project-user-assignments'
+path = '${{ project_id }}/${{ id }}'
+
+[gitsheet.schema]
+type = 'object'
+required = ['project_id', 'id']

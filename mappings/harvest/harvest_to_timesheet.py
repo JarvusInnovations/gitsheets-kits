@@ -15,6 +15,9 @@ written:
     invoice-payments/<invoice_id>/<id>.toml
     user-cost-rates/<user_slug>/<id>.toml
     company/<account_id>.toml            (the account's currency, for cost rates)
+    project-task-assignments/<project_id>/<id>.toml
+    project-user-assignments/<project_id>/<id>.toml
+    export-runs/<run_id>.toml            (the date of the latest export run)
 
 Sheet roots come from the mirror's .gitsheets/<sheet>.toml. Before reading
 anything it runs validate-mirror.sh on the same branch, and refuses to map a
@@ -22,7 +25,7 @@ mirror that does not validate against harvestapp.com/harvest/*/v1.
 
 Output, in <out-dir>: one JSON Lines file per sheet,
 
-    timesheet:  people, clients, projects, tasks, time-entries
+    timesheet:  people, clients, projects, tasks, rates, time-entries
     ledger:     customers, invoices, payments
 
 plus invoice-pdfs.tsv (record path, PDF path in the mirror) and report.json
@@ -39,11 +42,16 @@ a payment whose invoice did not map is counted and left out. Cost rates keep
 Harvest's dated history, as the cost_rates list on each person, in the
 company record's currency.
 
-Rates: no Rate records are made. Harvest assigns billable rates by person,
-task or project, any of which changes over time, so the rate it stamped on
-each entry does not determine one rule set. The stamp of a billed entry is
-copied, unchanged, into the billing extension's billed_rate; a stamp on time
-not yet billed is not carried. report.json counts what the rate rules
+Rates: nothing is derived from stamps. Harvest assigns billable rates by
+person, task or project, any of which changes over time, so the rate it
+stamped on each entry does not determine one rule set. The stamp of a billed
+entry is copied, unchanged, into the billing extension's billed_rate; a stamp
+on time not yet billed is not carried. The rates Harvest is configured with
+today (project, task assignment or user assignment, by the project's bill_by)
+are copied as they stand into Rate records, on active projects only, starting
+on the date of the mirror's latest export run: a starting price list for time
+not yet billed. Each project's bill_by, fixed fee and budget become its
+billing table; budgets that do not fit stay in x_harvest. report.json counts what the rate rules
 (tools/rates.py) give every mapped entry: the billed rate's source, the
 billable lookup for unbilled time, and the cost rate.
 
@@ -81,7 +89,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 VALIDATE = os.path.join(HERE, 'validate-mirror.sh')
 sys.path.insert(0, os.path.join(HERE, '..', '..', 'tools'))
 from draft_invoices import read_records  # noqa: E402
-from rates import AMBIGUOUS, ONE, CostRates  # noqa: E402
+from rates import AMBIGUOUS, ONE, CostRates, Rates  # noqa: E402
 from check_rates import tally  # noqa: E402
 
 SYSTEM = 'harvest'
@@ -434,6 +442,134 @@ def billed_rate(e, client_currency):
     return {'amount': cents(e['billable_rate'], 'stamped_rate_not_whole_cents'), 'currency': cur}
 
 
+def project_billing(r, currency):
+    """A Harvest project's billing table, or None. is_fixed_fee gives
+    fixed_fee (fee in the company's currency); otherwise bill_by Project,
+    Tasks or People give hourly and none gives none. budget_by project and
+    project_cost become a budget of minutes or money; the rest do not fit
+    and stay in x_harvest. hourly and fixed_fee need billable = true: a
+    project that contradicts that gets no table, counted."""
+    if r.get('is_fixed_fee'):
+        method = 'fixed_fee'
+    elif r.get('bill_by') in ('Project', 'Tasks', 'People'):
+        method = 'hourly'
+    else:
+        method = 'none'
+    ISSUES[f'project_billing_{method}'] += 1
+    if method != 'none' and r.get('is_billable') is not True:
+        ISSUES['project_billing_contradicts_billable_left_out'] += 1
+        return None
+    b = {'method': method}
+    if method == 'fixed_fee':
+        if r.get('fee') is not None and currency:
+            b['fee'] = {'amount': cents(r['fee'], 'fee_not_whole_cents'), 'currency': currency}
+            ISSUES['project_fixed_fee_with_fee'] += 1
+        else:
+            ISSUES['project_fixed_fee_without_fee'] += 1
+    period = 'month' if r.get('budget_is_monthly') else 'project'
+    by = r.get('budget_by')
+    if by == 'project':
+        if r.get('budget') is not None:
+            minutes, exact = hours_to_minutes(Decimal(str(r['budget'])))
+            if minutes != exact:
+                ISSUES['budget_hours_not_whole_minutes'] += 1
+            b['budget'] = {'minutes': minutes, 'period': period}
+            ISSUES[f'project_budget_minutes_{period}'] += 1
+        else:
+            ISSUES['project_budget_value_missing'] += 1
+    elif by == 'project_cost':
+        if r.get('cost_budget') is not None and currency:
+            b['budget'] = {'amount': cents(r['cost_budget'], 'budget_not_whole_cents'), 'currency': currency,
+                           'period': period}
+            ISSUES[f'project_budget_amount_{period}'] += 1
+        else:
+            ISSUES['project_budget_value_missing'] += 1
+    elif by in ('person', 'task', 'task_fees'):
+        ISSUES[f'project_budget_by_{by}_kept_in_x_harvest'] += 1
+    return b
+
+
+def starting_rates(projects, task_assignments, user_assignments, users, project_key, task_key, person_key,
+                   client_currency, run_date, existing_rates):
+    """Harvest's current rates on active projects, copied as they stand into
+    Rate records starting on the export run's date: the project's hourly_rate
+    (bill_by Project), each task assignment's (Tasks), each user assignment's,
+    or the user's default_hourly_rate when the assignment has
+    use_default_rates (People). Nothing is derived from stamps. With
+    existing_rates (re-import), a vendor record whose latest existing rate
+    has the same amount gets no new record."""
+    latest = {}
+    for r in existing_rates:
+        base, _, day = r.get('origin', '').rpartition('@')
+        if base and (base not in latest or day > latest[base][0]):
+            latest[base] = (day, r['amount'])
+    default_rate = {u['id']: u.get('default_hourly_rate') for u in users}
+    tas = collections.defaultdict(list)
+    for a in task_assignments:
+        tas[a['project_id']].append(a)
+    uas = collections.defaultdict(list)
+    for a in user_assignments:
+        uas[a['project_id']].append(a)
+    out = []
+
+    def add(p, src, value, task=None, person=None, tag='', notes=None):
+        scope = 'project' + ('_task' if task else '') + ('_person' if person else '')
+        if value is None:
+            ISSUES[f'starting_rate_without_value_{scope}'] += 1
+            return
+        cur = client_currency.get(p.get('client_id'))
+        if not cur:
+            ISSUES['starting_rate_without_currency'] += 1
+            return
+        amount = cents(value, 'starting_rate_not_whole_cents')
+        base = f'{SYSTEM}:{src}'
+        if base in latest and latest[base][1] == amount:
+            ISSUES['starting_rate_unchanged_kept_existing'] += 1
+            return
+        ISSUES[f'starting_rate_{scope}'] += 1
+        out.append(drop_none({
+            'id': f"harvest-p{p['id']}{tag}-{run_date.replace('-', '')}",
+            'amount': amount,
+            'currency': cur,
+            'project': project_key[p['id']],
+            'task': task,
+            'person': person,
+            'starts_on': run_date,
+            'notes': notes,
+            'origin': f'{base}@{run_date}',
+        }))
+
+    for p in sorted(projects, key=lambda p: p['id']):
+        if p.get('bill_by') not in ('Project', 'Tasks', 'People'):
+            continue
+        if not p.get('is_active'):
+            ISSUES['starting_rates_skipped_archived_project'] += 1
+            continue
+        if not run_date:
+            ISSUES['starting_rates_skipped_no_export_run'] += 1
+            continue
+        if p['bill_by'] == 'Project':
+            add(p, f"projects/{p['id']}", p.get('hourly_rate'))
+        elif p['bill_by'] == 'Tasks':
+            for a in sorted(tas[p['id']], key=lambda a: a['id']):
+                if a['task_id'] not in task_key:
+                    ISSUES['starting_rate_task_missing'] += 1
+                    continue
+                add(p, f"projects/{p['id']}/task_assignments/{a['id']}", a.get('hourly_rate'),
+                    task=task_key[a['task_id']], tag=f"-t{a['task_id']}")
+        else:
+            for a in sorted(uas[p['id']], key=lambda a: a['id']):
+                if a['user_id'] not in person_key:
+                    ISSUES['starting_rate_person_missing'] += 1
+                    continue
+                default = a.get('use_default_rates') is True
+                add(p, f"projects/{p['id']}/user_assignments/{a['id']}",
+                    default_rate.get(a['user_id']) if default else a.get('hourly_rate'),
+                    person=person_key[a['user_id']], tag=f"-u{a['user_id']}",
+                    notes='The user\'s default rate: the assignment uses default rates.' if default else None)
+    return out
+
+
 def build(mirror, negative_hours='carry', existing_repo=None, existing_ledger=None, validation=None):
     """Map a mirror in memory. Returns (sheets, pdfs, report): sheets is a list
     of (sheet name, records). Nothing is written."""
@@ -452,6 +588,10 @@ def build(mirror, negative_hours='carry', existing_repo=None, existing_ledger=No
     user_cost_rates = mirror.sheet('user-cost-rates')
     company = mirror.sheet('company')
     account_currency = company[0].get('currency') if company else None
+    task_assignments = mirror.sheet('project-task-assignments')
+    user_assignments = mirror.sheet('project-user-assignments')
+    runs = mirror.sheet('export-runs')
+    run_date = max((r['started_at'] for r in runs if r.get('started_at')), default='')[:10] or None
 
     person_key = ex.keys('people', users, 'users',
                          lambda u: u.get('slug') or slugify(f"{u.get('first_name', '')} {u.get('last_name', '')}"))
@@ -515,12 +655,19 @@ def build(mirror, negative_hours='carry', existing_repo=None, existing_ledger=No
             'billable': r.get('is_billable'),
             'starts_on': r.get('starts_on'),
             'ends_on': r.get('ends_on'),
+            'billing': project_billing(r, account_currency),
             'active': r.get('is_active'),
             'origin': origin('projects', r['id']),
             'x_harvest': drop_none({
                 'notes': r.get('notes'),
                 'bill_by': r.get('bill_by'),
                 'is_fixed_fee': r.get('is_fixed_fee'),
+                'budget_by': r.get('budget_by'),
+                # Budgets the kit's budget does not fit, kept as Harvest recorded them.
+                'budget': r.get('budget') if r.get('budget_by') in ('person', 'task', 'task_fees') else None,
+                'cost_budget': r.get('cost_budget') if r.get('budget_by') in ('person', 'task', 'task_fees') else None,
+                'cost_budget_include_expenses': (r.get('cost_budget_include_expenses')
+                                                 if r.get('budget_by') == 'project_cost' else None),
                 'created_at': r.get('created_at'),
                 'updated_at': r.get('updated_at'),
             }),
@@ -631,6 +778,9 @@ def build(mirror, negative_hours='carry', existing_repo=None, existing_ledger=No
 
     by_id = {e['id']: e for e in entries}
 
+    rates = starting_rates(projects, task_assignments, user_assignments, users, project_key, task_key, person_key,
+                           client_currency, run_date, read_records(existing_repo, 'rates') if existing_repo else [])
+
     # Cost rates come from Harvest's dated cost-rate history. Each entry also
     # carries the cost rate Harvest stamped on it when it was saved: count how
     # often the history gives that stamp back.
@@ -655,11 +805,16 @@ def build(mirror, negative_hours='carry', existing_repo=None, existing_ledger=No
     out_invoices, pdfs = map_invoices(invoices, inv_key, mirror, client_key, project_key)
     issues['invoice_pdf_available'] += len(pdfs)
     out_payments = map_payments(payments, invoices, inv_key, mapped_invoice, exl)
-    # The import makes no Rate records, so unbilled time has no billable rate.
-    lookup, _ambiguous = tally(out_entries, [], people, out_invoices)
+    lookup, _ambiguous = tally(out_entries, rates if not existing_repo else
+                               rates + read_records(existing_repo, 'rates'), people, out_invoices)
+    active_projects = {project_key[p['id']] for p in projects if p.get('is_active')}
+    ridx = Rates(rates if not existing_repo else rates + read_records(existing_repo, 'rates'))
+    active_lookup = collections.Counter(
+        ridx.lookup(oe)[0] for oe in out_entries
+        if oe.get('billable') and oe.get('billed') is not True and oe['project'] in active_projects)
 
     sheets = [('people', people), ('clients', out_clients), ('projects', out_projects),
-              ('tasks', out_tasks), ('time-entries', out_entries), ('customers', customers), ('invoices', out_invoices),
+              ('tasks', out_tasks), ('rates', rates), ('time-entries', out_entries), ('customers', customers), ('invoices', out_invoices),
               ('payments', out_payments)]
     sheets = [(sheet, sorted(rows, key=lambda r: r['id'])) for sheet, rows in sheets]
     counts = {sheet: len(rows) for sheet, rows in sheets}
@@ -693,6 +848,8 @@ def build(mirror, negative_hours='carry', existing_repo=None, existing_ledger=No
             'billed_rate': {k: lookup['billed_' + k] for k in ('line', 'entry', 'unknown')},
             'unbilled_billable_entries': lookup['unbilled_billable_entries'],
             'billable_rate': {k: lookup['billable_' + k] for k in ('one', 'none', 'ambiguous')},
+            'billable_rate_on_active_projects': {k: active_lookup[k] for k in ('one', 'none', 'ambiguous')},
+            'starting_rates_from_export_run': run_date,
             'cost_rate': {k: lookup['cost_' + k] for k in ('one', 'none', 'ambiguous')},
             'people_with_cost_rates': sum(1 for p in people if p.get('cost_rates')),
             'cost_rate_items': sum(len(p.get('cost_rates', [])) for p in people),

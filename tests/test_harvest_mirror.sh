@@ -30,7 +30,7 @@ git -C "$work/m" checkout -q --detach   # read the branch, not the working tree
 out=$("$validate" "$work/m" --branch mirror); rc=$?
 echo "$out"
 check "exit 0" "[ $rc -eq 0 ]"
-check "all eleven sheets checked" "[ \$(grep -c ' 0 invalid$' <<<\"\$out\") -eq 11 ]"
+check "all thirteen sheets checked" "[ \$(grep -c ' 0 invalid$' <<<\"\$out\") -eq 13 ]"
 check "the three payments and three cost rates" "grep -qx 'invoice-payments: 3 records, 3 valid, 0 invalid' <<<\"\$out\" && grep -qx 'user-cost-rates: 3 records, 3 valid, 0 invalid' <<<\"\$out\""
 check "the ten time entries" "grep -qx 'time-entries: 10 records, 10 valid, 0 invalid' <<<\"\$out\""
 git -C "$work/m" checkout -q main
