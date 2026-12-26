@@ -54,11 +54,11 @@ task = "design"
 
 ### How each part works
 
-**Time is counted in whole minutes.** One hour is `60`, a quarter hour is `15`. Whole numbers add up exactly. Apps show hours; the file keeps minutes. An importer from a tracker that keeps finer figures rounds each entry to the nearest minute (Harvest's hundredths of an hour are 36 seconds each) and reports how far its totals moved. Why: [0004](specs/decisions/0004-time-in-whole-minutes.md).
+**Time is counted in whole minutes.** One hour is `60`, a quarter hour is `15`. Whole numbers add up exactly. Apps show hours; the file keeps minutes. An importer from a tracker that keeps finer figures rounds each entry to the nearest minute (Harvest's hundredths of an hour are 36 seconds each) and reports how far its totals moved. Not seconds or decimal hours, because nobody invoices by the second, and two-decimal hours settle onto whole minutes after one conversion.
 
-**Every entry names a project.** `project` is required, so all time can be totalled by project. `task` is optional. Why: [0005](specs/decisions/0005-project-required-task-optional.md).
+**Every entry names a project.** `project` is required. Not optional, because then some time could not be totalled by project. `task` is optional.
 
-**Every entry is finished.** `minutes` is always there and is never zero. A running timer is not an entry: the timer app keeps its own state while the clock runs and writes the entry when it stops. Why: [0002](specs/decisions/0002-finished-time-only-no-timers.md).
+**Every entry is finished.** `minutes` is always there and is never zero. A running timer is not an entry: the timer app keeps its own state while the clock runs and writes the entry when it stops. Not a running timer, because a running timer is an ancillary feature of an app's interface, not part of a timesheet record.
 
 **Start and end times are optional.** Many people enter "2 hours on Tuesday", so `minutes` is what counts. An app that knows when the work began and stopped can add `start` and `end`, with the time zone offset: `2027-01-05T22:30:00-05:00`. `minutes` can be less than end minus start, to leave out breaks. `end` needs a `start`. A `start` on its own only says when the work began.
 
@@ -68,7 +68,7 @@ task = "design"
 
 **Billable is a yes or no.** `billable = true` means this time may be charged to a client. What it is charged at lives in Rate records, never on the entry.
 
-**Corrections are new entries.** To fix time that should not be edited any more (finished, or billed), add a new entry with negative `minutes` and `corrects` set to the id of the entry it fixes. Negative minutes are only for corrections like this. `corrects` is recommended but not required, because time imported from elsewhere may carry corrections with no link. Why: [0006](specs/decisions/0006-negative-minutes-carried.md).
+**Corrections are new entries.** To fix time that should not be edited any more (finished, or billed), add a new entry with negative `minutes` and `corrects` set to the id of the entry it fixes. Negative minutes are only for corrections like this. `corrects` is recommended but not required, because time imported from elsewhere may carry corrections with no link. Negative minutes are not refused, because a real mirror of years of entries held a small number of negative entries, some slips and some deliberate credits against earlier time, and refusing them would lose real records; an importer may still be told to refuse them.
 
 **Billing is an extension, not part of the entry.** The time-entry contract says who worked, when, how long, on what. Whether the time has been billed is a fact about billing, so it lives in a separate, optional contract, `gitsheets.io/timesheet/time-entry-billing/v1`, that a sheet adopts beside the core one:
 
@@ -355,7 +355,7 @@ Each is stored at `contracts/<name>.toml`.
 
 ### Vendor contracts
 
-A vendor's own record format is a contract too. Importing from a vendor takes three steps: a sync writes the vendor's records in the vendor's shape, losing nothing (a *mirror*); the mirror is validated against the vendor contracts; and a declared mapping turns those records into the contracts above. Vendor contracts are thin: the fields a mapping reads are typed, and required where the vendor always sends them, and every other field passes through. Why: [0003](specs/decisions/0003-vendor-formats-as-thin-contracts.md).
+A vendor's own record format is a contract too. Importing from a vendor takes three steps: a sync writes the vendor's records in the vendor's shape, losing nothing (a *mirror*); the mirror is validated against the vendor contracts; and a declared mapping turns those records into the contracts above. Vendor contracts are thin: the fields a mapping reads are typed, and required where the vendor always sends them, and every other field passes through. Not a mapping straight from the vendor's export, because the mirror should be validated exactly as exported before any mapping, so that mapping is a separate step that can be checked on its own.
 
 | Vendor | Contracts | Validate a mirror |
 | --- | --- | --- |
