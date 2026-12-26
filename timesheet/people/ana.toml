@@ -2,3 +2,14 @@ email = "ana@example.org"
 id = "ana"
 name = "Ana Lima"
 timezone = "America/New_York"
+
+[[cost_rates]]
+amount = 9000
+currency = "USD"
+starts_on = "2026-01-01"
+
+[[cost_rates]]
+amount = 9500
+currency = "USD"
+notes = "Annual review"
+starts_on = "2027-01-01"

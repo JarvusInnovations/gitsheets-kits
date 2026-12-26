@@ -11,15 +11,6 @@ tax = 0
 total = 133250
 
 [[lines]]
-amount = 18000
-description = "Support retainer: Development"
-project = "acme-support"
-quantity = 1
-time_entries = ["01jh5k2m4n6p8q0r2s4t6v8w0x"]
-unit = "hour"
-unit_amount = 18000
-
-[[lines]]
 amount = 26250
 description = "Support retainer: Development"
 project = "acme-support"
@@ -27,6 +18,15 @@ quantity = 1.75
 time_entries = ["01jgx4a1b3c5d7e9f1g3h5j7k9", "01jh5m7n9p1q3r5s7t9v1w3x5y"]
 unit = "hour"
 unit_amount = 15000
+
+[[lines]]
+amount = 18000
+description = "Support retainer: Development"
+project = "acme-support"
+quantity = 1
+time_entries = ["01jh5k2m4n6p8q0r2s4t6v8w0x"]
+unit = "hour"
+unit_amount = 18000
 
 [[lines]]
 amount = 33000

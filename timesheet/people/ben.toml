@@ -2,3 +2,7 @@ email = "ben@example.org"
 id = "ben"
 name = "Ben Okafor"
 timezone = "Europe/London"
+
+[[cost_rates]]
+amount = 7000
+currency = "USD"

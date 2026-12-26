@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Author the contract documents (Timesheet v1, Rate and Cost rate v1, Invoice and Payment v1) as interchange JSON.
+"""Author the contract documents (Timesheet v1, Rate v1, Invoice and Payment v1) as interchange JSON.
 
 Run: python3 -I tools/build-contracts.py <outdir>   (or tools/vendor-contracts.sh)
 Each document is then adopted with `gitsheets contracts adopt`, which renders
@@ -31,6 +31,27 @@ def origin():
 
 def active():
     return {'type': 'boolean', 'description': 'False when the record is archived and should not be offered for new time. Absent means active.'}
+
+
+def date(desc):
+    return {'type': 'string', 'format': 'date', 'description': desc}
+
+
+def currency(desc='ISO 4217 currency code in capitals (USD, EUR). Every amount on the record is in this currency.'):
+    return {'type': 'string', 'pattern': CURRENCY, 'description': desc}
+
+
+def minor(desc, minimum=None):
+    d = {'type': 'integer', 'description': desc + ' Integer minor units of the currency (cents for USD: 1250 is 12.50).'}
+    if minimum is not None:
+        d['minimum'] = minimum
+    return d
+
+
+def period(desc):
+    return {'type': 'object', 'required': ['start', 'end'], 'description': desc,
+            'properties': {'start': date('First day covered, YYYY-MM-DD.'),
+                           'end': date('Last day covered, YYYY-MM-DD (inclusive).')}}
 
 
 def doc(name, title, description, required, properties, extra=None, host=HOST):
@@ -86,8 +107,10 @@ time_entry = doc(
                                   'work log belongs in an extension field. No maximum length.')},
         'billable': {'type': 'boolean',
                      'description': ('Whether this time may be charged to a client. Absent means not '
-                                     'stated (treat as not billable). What it is charged at is a rate '
-                                     '(gitsheets.io/timesheet/rate/v1), never part of the entry.')},
+                                     'stated (treat as not billable). Time not yet billed is priced from rates '
+                                     '(gitsheets.io/timesheet/rate/v1). What billed time was charged at is the '
+                                     'unit_amount of the invoice line that lists it, or, for imported history, '
+                                     'billed_rate (gitsheets.io/timesheet/time-entry-billing/v1).')},
         'tags': {'type': 'array', 'uniqueItems': True,
                  'items': {'type': 'string', 'minLength': 1},
                  'description': 'Free-form labels.'},
@@ -102,14 +125,17 @@ time_entry = doc(
 # workflow that layers its own state onto core records.
 time_entry_billing = doc(
     'time-entry-billing', 'Time entry billing',
-    ('Optional extension to gitsheets.io/timesheet/time-entry/v1: whether an entry has been billed, and on '
-     'which invoice. A sheet adopts it beside the core contract (implements = [time-entry/v1, '
+    ('Optional extension to gitsheets.io/timesheet/time-entry/v1: whether an entry has been billed, on '
+     'which invoice, and, for imported history, at what rate. A sheet adopts it beside the core contract (implements = [time-entry/v1, '
      'time-entry-billing/v1]) and every record must then satisfy both. The core contract says what the '
      'time was; this says what billing did with it. It is the pattern for other workflows that layer their '
      'own state onto time entries, such as approval or payroll export: a small contract of its own, '
      'adopted by the sheets that want it. Rules a tool enforces, beyond this schema: an entry listed in a '
      'sent invoice line\'s time_entries carries billed = true and names that invoice; no entry is listed on '
-     'two invoices; a billed entry is not edited, and is changed only by a correcting entry.'),
+     'two invoices; a billed entry is not edited, and is changed only by a correcting entry; an entry with '
+     'billed_rate that a ledger invoice line lists has that line\'s rate. The rate of a billed entry is the '
+     'unit_amount of the sent ledger invoice line that lists it, in that invoice\'s currency; otherwise its '
+     'billed_rate; otherwise unknown.'),
     [],
     {
         'billed': {'type': 'boolean',
@@ -122,14 +148,31 @@ time_entry_billing = doc(
                                     '(gitsheets.io/ledger/invoice/v1), or a <system>:<id> reference to an '
                                     'invoice kept elsewhere. Set only with billed = true; a billed entry '
                                     'without it was billed outside any invoice.')},
+        'billed_rate': {
+            'type': 'object', 'required': ['amount', 'currency'],
+            'description': ('The rate per hour this entry was billed at, as recorded by the system it was '
+                            'imported from: written only by importers, for billed history from a system whose '
+                            'invoice lines do not say which entries they cover. Set only with billed = true. '
+                            'The kit\'s own tools never write it: for time billed on a ledger invoice line '
+                            'that lists the entry, the rate is that line\'s unit_amount. A rate the source '
+                            'recorded on time not yet billed is not carried; time not yet billed is priced '
+                            'from rates (gitsheets.io/timesheet/rate/v1).'),
+            'properties': {
+                'amount': minor('The charge for one hour.', minimum=0),
+                'currency': currency('The currency of amount: an ISO 4217 code in capitals (USD, EUR).'),
+            },
+        },
     },
-    {'dependencies': {'invoice': {'required': ['billed'], 'properties': {'billed': {'const': True}}}}},
+    {'dependencies': {
+        'invoice': {'required': ['billed'], 'properties': {'billed': {'const': True}}},
+        'billed_rate': {'required': ['billed'], 'properties': {'billed': {'const': True}}},
+    }},
 )
 del time_entry_billing['required']
 
 person = doc(
     'person', 'Person',
-    'Someone who records time.' + EXT,
+    ('Someone who records time, and what an hour of their time costs the organisation (cost_rates).' + EXT),
     ['id', 'name'],
     {
         'id': key('Stable, human-readable identifier, used as the person field of time entries and in file paths (ana-lima). Never reused for someone else.'),
@@ -137,6 +180,28 @@ person = doc(
         'email': {'type': 'string', 'format': 'email', 'description': 'Contact email. Optional.'},
         'timezone': {'type': 'string', 'minLength': 1,
                      'description': 'IANA time zone the person keeps their days in (America/New_York). The date of their entries is a day in this zone.'},
+        'cost_rates': {
+            'type': 'array',
+            'description': ("What an hour of this person's time costs the organisation, as a dated history. To find "
+                            'the cost on a date, the current item is the one with the latest starts_on on or before '
+                            'the date (absent starts_on counts as earliest), and it applies unless its ends_on is '
+                            'before the date. A later item replaces an earlier one from its own starts_on. Two items '
+                            'with the same starts_on are a data error: the lookup is ambiguous and a tool reports it '
+                            'rather than picking one. With no applying item the cost is unknown. What an hour is '
+                            'charged at is a different contract, gitsheets.io/timesheet/rate/v1.'),
+            'items': {
+                'type': 'object', 'required': ['amount', 'currency'],
+                'properties': {
+                    'amount': minor('The cost of one hour.', minimum=0),
+                    'currency': currency('The currency of amount: an ISO 4217 code in capitals (USD, EUR).'),
+                    'starts_on': date('First day this cost rate applies, YYYY-MM-DD. Absent: since always.'),
+                    'ends_on': date('Last day it applies, YYYY-MM-DD (inclusive). Absent: until replaced. A later item '
+                                    'replaces it from its own starts_on whether or not this is set.'),
+                    'notes': {'type': 'string', 'description': 'Why this cost rate exists, for people.'},
+                    'origin': origin(),
+                },
+            },
+        },
         'active': active(),
         'origin': origin(),
     },
@@ -154,21 +219,58 @@ client = doc(
     },
 )
 
+MONEY_CUR = 'The currency of amount: an ISO 4217 code in capitals (USD, EUR).'
+
 project = doc(
     'project', 'Project',
-    'A body of work that time is recorded against, usually for one client.' + EXT,
+    ('A body of work that time is recorded against, usually for one client, and how it is billed (billing). '
+     'billing.method hourly or fixed_fee requires billable = true; none goes with either value: with billable = '
+     'false the time is not billable, with billable = true it may be marked billable but is not invoiced from '
+     'time. A project with no billing states no method; a producer treats it as hourly.' + EXT),
     ['id', 'name'],
     {
         'id': key('Stable, human-readable identifier (acme-website-rebuild).'),
         'name': {'type': 'string', 'minLength': 1, 'description': 'Name to show.'},
         'client': key('The client the project is for: the id of a client record. Absent for internal work.'),
         'code': {'type': 'string', 'minLength': 1, 'description': 'Short code the organisation uses for the project, such as a job number. Optional.'},
-        'billable': {'type': 'boolean', 'description': 'Default for new time entries on this project. Each entry records its own billable value; this is only the starting point.'},
+        'billable': {'type': 'boolean', 'description': 'Default for new time entries on this project. Each entry records its own billable value; this is only the starting point. Must be true when billing.method is hourly or fixed_fee.'},
         'starts_on': {'type': 'string', 'format': 'date', 'description': 'First day of the project, YYYY-MM-DD. Optional.'},
         'ends_on': {'type': 'string', 'format': 'date', 'description': 'Last day of the project, YYYY-MM-DD. Optional.'},
+        'billing': {
+            'type': 'object', 'required': ['method'],
+            'description': 'How the project is billed. Optional.',
+            'properties': {
+                'method': {'type': 'string', 'enum': ['hourly', 'fixed_fee', 'none'],
+                           'description': ('hourly: billable time is priced from rates (gitsheets.io/timesheet/rate/v1) by '
+                                           'their lookup rule, whichever scope applies. fixed_fee: billed a fixed fee, an '
+                                           'invoice line a person adds; time is not priced. none: not billed from time.')},
+                'fee': {'type': 'object', 'required': ['amount', 'currency'],
+                        'description': 'The fixed fee. Only with method fixed_fee, and optional there.',
+                        'properties': {'amount': minor('The fee.', minimum=0), 'currency': currency(MONEY_CUR)}},
+                'budget': {
+                    'type': 'object', 'required': ['period'],
+                    'description': 'A budget: minutes, or amount with currency, exactly one of the two, over a period.',
+                    'properties': {
+                        'minutes': {'type': 'integer', 'minimum': 0, 'description': 'A budget of time, in whole minutes.'},
+                        'amount': minor('A budget of money.', minimum=0),
+                        'currency': currency(MONEY_CUR),
+                        'period': {'type': 'string', 'enum': ['project', 'month'],
+                                   'description': 'project: over the whole project. month: resets each month.'},
+                    },
+                    'oneOf': [
+                        {'required': ['minutes'], 'not': {'anyOf': [{'required': ['amount']}, {'required': ['currency']}]}},
+                        {'required': ['amount', 'currency'], 'not': {'required': ['minutes']}},
+                    ],
+                },
+            },
+            'if': {'properties': {'method': {'const': 'fixed_fee'}}},
+            'else': {'not': {'required': ['fee']}},
+        },
         'active': active(),
         'origin': origin(),
     },
+    {'if': {'required': ['billing'], 'properties': {'billing': {'properties': {'method': {'enum': ['hourly', 'fixed_fee']}}}}},
+     'then': {'required': ['billable'], 'properties': {'billable': {'const': True}}}},
 )
 
 task = doc(
@@ -208,28 +310,6 @@ done_through = doc(
 )
 
 
-def date(desc):
-    return {'type': 'string', 'format': 'date', 'description': desc}
-
-
-def currency():
-    return {'type': 'string', 'pattern': CURRENCY,
-            'description': 'ISO 4217 currency code in capitals (USD, EUR). Every amount on the record is in this currency.'}
-
-
-def minor(desc, minimum=None):
-    d = {'type': 'integer', 'description': desc + ' Integer minor units of the currency (cents for USD: 1250 is 12.50).'}
-    if minimum is not None:
-        d['minimum'] = minimum
-    return d
-
-
-def period(desc):
-    return {'type': 'object', 'required': ['start', 'end'], 'description': desc,
-            'properties': {'start': date('First day covered, YYYY-MM-DD.'),
-                           'end': date('Last day covered, YYYY-MM-DD (inclusive).')}}
-
-
 rate = doc(
     'rate', 'Rate',
     ('What one hour of billable time is charged at, from a date, for a scope. A rate names any of '
@@ -239,8 +319,10 @@ rate = doc(
      'naming more of project, task and person beats one naming fewer; between rates naming the same number, '
      'one naming project beats one that does not, then one naming task; between rates with the same '
      'scope, the later starts_on wins. Two rates with the same scope and the same starts_on are a data '
-     'error. An entry with no matching rate has no price. What an hour costs the organisation is a different '
-     'contract, gitsheets.io/timesheet/cost-rate/v1.' + EXT),
+     'error. An entry with no matching rate has no price. Rates are the price list an organisation maintains for '
+     'time not yet billed; they are never used to price time already billed, and never rebuilt from the history '
+     'of what was billed (that rate is on the invoice line, or billed_rate on an imported entry). What an hour '
+     "costs the organisation is the person record's cost_rates (gitsheets.io/timesheet/person/v1)." + EXT),
     ['id', 'amount', 'currency'],
     {
         'id': key('Stable identifier of this rate (ana-2027 or acme-website-rebuild-design).'),
@@ -256,46 +338,24 @@ rate = doc(
     },
 )
 
-cost_rate = doc(
-    'cost-rate', 'Cost rate',
-    ("What an hour of one person's time costs the organisation, from a date. Every cost rate names one person. To "
-     "find the cost of a person's time on a date, take that person's cost rates; the current one is the one with "
-     'the latest starts_on on or before the date (absent starts_on counts as earliest), and it applies unless its '
-     'ends_on is before the date. A later cost rate replaces an earlier one from its own starts_on. Two cost rates '
-     'for the same person with the same starts_on are a data error: the lookup is ambiguous and a tool reports it '
-     'rather than picking one. With no applying record the cost is unknown. Cost rates are sensitive: keep them in '
-     'their own sheet, never on the person record, and in a separate repository when people who read the '
-     'timesheet must not see them. What an hour is charged at is a different contract, '
-     'gitsheets.io/timesheet/rate/v1.' + EXT),
-    ['id', 'person', 'amount', 'currency'],
-    {
-        'id': key('Stable identifier of this cost rate (ana-2027).'),
-        'person': key('Whose time this is the cost of: the id of a person record.'),
-        'amount': minor('The cost of one hour.', minimum=0),
-        'currency': currency(),
-        'starts_on': date('First day the cost rate applies, YYYY-MM-DD. Absent: since always.'),
-        'ends_on': date('Last day it applies, YYYY-MM-DD (inclusive). Absent: until replaced. A later cost rate for the same person replaces it from its own starts_on whether or not this is set.'),
-        'notes': {'type': 'string', 'description': 'Why this cost rate exists, for people.'},
-        'origin': origin(),
-    },
-)
-
 invoice_line = {
     'type': 'object',
     'required': ['description', 'amount'],
-    'description': 'One line of the invoice.',
+    'description': ('One line of the invoice. A line that lists time_entries has a single rate: it carries quantity '
+                    'and unit_amount, unit_amount applies to every entry it lists, and amount is quantity times '
+                    'unit_amount, rounded half up. Entries billed at different rates go on separate lines.'),
     'properties': {
         'description': {'type': 'string', 'minLength': 1, 'description': 'What the line charges for, as the customer reads it.'},
         'quantity': {'type': 'number', 'description': 'How many units, for example 12.5 (hours). Optional for a flat charge.'},
         'unit': {'type': 'string', 'minLength': 1, 'description': 'What quantity counts: hour, day, month, each.'},
-        'unit_amount': minor('The charge for one unit.'),
+        'unit_amount': minor('The charge for one unit. On a line that lists time_entries, the rate every one of them was billed at.'),
         'amount': minor('The line total, and the amount that counts: normally quantity times unit_amount, rounded half up to a whole minor unit. Negative for a deduction shown on the invoice, such as a discount or a prepayment drawn down.'),
         'period': period('The days this line covers, when they differ from the invoice period.'),
         'project': key('The project this line bills, when there is one.'),
         'time_entries': {'type': 'array', 'uniqueItems': True, 'items': {'type': 'string', 'pattern': KEY},
                          'description': ('The time entries this line bills, by id (gitsheets.io/timesheet/time-entry/v1): the '
                                          'lineage a producer records at billing time, when it knows which entries make up '
-                                         'the line. Once the invoice is sent, each one carries billed = true and names this '
+                                         'the line. Every entry listed is billed at the line\'s unit_amount. Once the invoice is sent, each one carries billed = true and names this '
                                          'invoice (gitsheets.io/timesheet/time-entry-billing/v1). Leave it out when that is not known, as in an import from a system that '
                                          'records only which invoice an entry was billed on: the entries still name the '
                                          'invoice.')},
@@ -310,7 +370,8 @@ invoice = doc(
      'generator, a person) submits one as a draft, and it becomes sent when it is issued. A sent invoice '
      'is not edited: a correction is a new invoice, a credit note (kind = credit) or a ledger journal. Whether it is paid is derived '
      'from the ledger transactions that settle it, never stored. The rendered document the customer '
-     'received is a gitsheets attachment on the record named invoice.pdf.' + EXT),
+     'received is a gitsheets attachment on the record named invoice.pdf. A line that lists time entries has a '
+     'single rate, its unit_amount; entries billed at different rates go on separate lines.' + EXT),
     ['id', 'customer', 'status', 'currency', 'lines', 'subtotal', 'tax', 'total'],
     {
         'id': key('Stable identifier, never renamed. Ledger transactions settle the invoice by this id.'),
@@ -388,7 +449,7 @@ out = sys.argv[1]
 os.makedirs(out, exist_ok=True)
 for n, d in [('time-entry', time_entry), ('person', person), ('client', client), ('project', project),
              ('task', task), ('done-through', done_through), ('rate', rate), ('invoice', invoice),
-             ('time-entry-billing', time_entry_billing), ('cost-rate', cost_rate), ('payment', payment)]:
+             ('time-entry-billing', time_entry_billing), ('payment', payment)]:
     with open(os.path.join(out, f'{n}.v1.json'), 'w') as fh:
         json.dump(d, fh, indent=2, sort_keys=True)
         fh.write('\n')

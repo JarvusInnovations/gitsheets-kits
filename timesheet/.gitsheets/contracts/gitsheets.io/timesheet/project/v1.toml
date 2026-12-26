@@ -1,17 +1,94 @@
 "$id" = "https://gitsheets.io/timesheet/project/v1"
 "$schema" = "http://json-schema.org/draft-07/schema#"
-description = "A body of work that time is recorded against, usually for one client. Fields not defined here are allowed; name your own with an x_ prefix (x_<namespace>_<name>, or a table x_<namespace>) so a later contract version can never collide with them."
+description = "A body of work that time is recorded against, usually for one client, and how it is billed (billing). billing.method hourly or fixed_fee requires billable = true; none goes with either value: with billable = false the time is not billable, with billable = true it may be marked billable but is not invoiced from time. A project with no billing states no method; a producer treats it as hourly. Fields not defined here are allowed; name your own with an x_ prefix (x_<namespace>_<name>, or a table x_<namespace>) so a later contract version can never collide with them."
 required = ["id", "name"]
 title = "Project"
 type = "object"
+
+[if]
+required = ["billing"]
+
+[if.properties.billing.properties.method]
+enum = ["hourly", "fixed_fee"]
 
 [properties.active]
 description = "False when the record is archived and should not be offered for new time. Absent means active."
 type = "boolean"
 
 [properties.billable]
-description = "Default for new time entries on this project. Each entry records its own billable value; this is only the starting point."
+description = "Default for new time entries on this project. Each entry records its own billable value; this is only the starting point. Must be true when billing.method is hourly or fixed_fee."
 type = "boolean"
+
+[properties.billing]
+description = "How the project is billed. Optional."
+required = ["method"]
+type = "object"
+
+[properties.billing.else.not]
+required = ["fee"]
+
+[properties.billing.if.properties.method]
+const = "fixed_fee"
+
+[properties.billing.properties.budget]
+description = "A budget: minutes, or amount with currency, exactly one of the two, over a period."
+required = ["period"]
+type = "object"
+
+[[properties.billing.properties.budget.oneOf]]
+required = ["minutes"]
+
+[[properties.billing.properties.budget.oneOf.not.anyOf]]
+required = ["amount"]
+
+[[properties.billing.properties.budget.oneOf.not.anyOf]]
+required = ["currency"]
+
+[[properties.billing.properties.budget.oneOf]]
+required = ["amount", "currency"]
+
+[properties.billing.properties.budget.oneOf.not]
+required = ["minutes"]
+
+[properties.billing.properties.budget.properties.amount]
+description = "A budget of money. Integer minor units of the currency (cents for USD: 1250 is 12.50)."
+minimum = 0
+type = "integer"
+
+[properties.billing.properties.budget.properties.currency]
+description = "The currency of amount: an ISO 4217 code in capitals (USD, EUR)."
+pattern = "^[A-Z]{3}$"
+type = "string"
+
+[properties.billing.properties.budget.properties.minutes]
+description = "A budget of time, in whole minutes."
+minimum = 0
+type = "integer"
+
+[properties.billing.properties.budget.properties.period]
+description = "project: over the whole project. month: resets each month."
+enum = ["project", "month"]
+type = "string"
+
+[properties.billing.properties.fee]
+description = "The fixed fee. Only with method fixed_fee, and optional there."
+required = ["amount", "currency"]
+type = "object"
+
+[properties.billing.properties.fee.properties.amount]
+description = "The fee. Integer minor units of the currency (cents for USD: 1250 is 12.50)."
+minimum = 0
+type = "integer"
+
+[properties.billing.properties.fee.properties.currency]
+description = "The currency of amount: an ISO 4217 code in capitals (USD, EUR)."
+pattern = "^[A-Z]{3}$"
+type = "string"
+
+[properties.billing.properties.method]
+description = "hourly: billable time is priced from rates (gitsheets.io/timesheet/rate/v1) by their lookup rule, whichever scope applies. fixed_fee: billed a fixed fee, an invoice line a person adds; time is not priced. none: not billed from time."
+enum = ["hourly", "fixed_fee", "none"]
+type = "string"
 
 [properties.client]
 description = "The client the project is for: the id of a client record. Absent for internal work."
@@ -51,3 +128,9 @@ type = "string"
 description = "First day of the project, YYYY-MM-DD. Optional."
 format = "date"
 type = "string"
+
+[then]
+required = ["billable"]
+
+[then.properties.billable]
+const = true

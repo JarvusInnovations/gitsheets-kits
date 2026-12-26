@@ -4,7 +4,7 @@ Ready-made record formats ("contracts") for [gitsheets](https://www.npmjs.com/pa
 
 There are two kits:
 
-- **Timesheet**: a small, vendor-neutral format a team can run its time tracking on, with billable rates for pricing it and cost rates for what it costs.
+- **Timesheet**: a small, vendor-neutral format a team can run its time tracking on, with billable rates for pricing it and cost rates, on each person, for what it costs.
 - **Ledger**: the core fields of an invoice, for the one place that keeps every invoice, whoever produced it, and the payments that settle them.
 
 > Status: draft. Nothing here is published yet. Version `v1` of each contract may still change until it is released; after release it never changes, and a change becomes `v2`.
@@ -19,8 +19,8 @@ There are two kits:
 | `mappings/harvest/` | How Harvest data maps into these formats: keeping a mirror of Harvest's records up to date, validating it, the scripts that map it, and a back-test. |
 | `scripts/validate.sh` | Checks both examples with gitsheets, and shows that bad records are refused. |
 | `specs/`, `plans/` | What must be true of a contract and its mapping, and the record of each piece of work that built it. |
-| `tools/` | A reference invoice producer, the accept step, the done-through, billing, payment and rate checks, the rate lookup, and scripts that rebuild the contracts and examples. |
-| `tests/` | Tests for those checks, a markdown sheet implementing the time-entry contract, and the Harvest mirror validator. |
+| `tools/` | A reference invoice producer, the accept step, the done-through, billing, payment and rate checks, the rate rules, and scripts that rebuild the contracts and examples. |
+| `tests/` | Tests for those checks and the invoice producer, a markdown sheet implementing the time-entry contract, and the Harvest mirror validator. |
 
 ## The Timesheet format in plain language
 
@@ -28,14 +28,15 @@ A timesheet is made of these records. Each record is one small text file.
 
 | Record | What it is | Must have | May have |
 | --- | --- | --- | --- |
-| **Time entry** | One finished block of time one person spent on one day, on one project. | `id`, `person`, `date`, `minutes`, `project` | `task`, `notes`, `billable`, `start`, `end`, `tags`, `corrects`, `origin`; with the billing extension, `billed` and `invoice` |
-| **Person** | Someone who records time. | `id`, `name` | `email`, `timezone`, `active`, `origin` |
+| **Time entry** | One finished block of time one person spent on one day, on one project. | `id`, `person`, `date`, `minutes`, `project` | `task`, `notes`, `billable`, `start`, `end`, `tags`, `corrects`, `origin`; with the billing extension, `billed`, `invoice` and `billed_rate` |
+| **Person** | Someone who records time. | `id`, `name` | `email`, `timezone`, `cost_rates`, `active`, `origin` |
 | **Client** | An organisation the work is for. | `id`, `name` | `active`, `origin` |
-| **Project** | A body of work time is recorded against. | `id`, `name` | `client`, `code`, `billable`, `starts_on`, `ends_on`, `active`, `origin` |
+| **Project** | A body of work time is recorded against. | `id`, `name` | `client`, `code`, `billable`, `starts_on`, `ends_on`, `billing`, `active`, `origin` |
 | **Task** | A kind of work, such as Design or Meetings. | `id`, `name` | `project`, `billable`, `active`, `origin` |
 | **Done through** (optional) | The date up to which one person's time is finished. | `person`, `through` | `updated_at`, `origin` |
-| **Rate** | What an hour of billable time is charged at. | `id`, `amount`, `currency` | `project`, `task`, `person`, `starts_on`, `ends_on`, `notes`, `origin` |
-| **Cost rate** | What an hour of one person's time costs the organisation. | `id`, `person`, `amount`, `currency` | `starts_on`, `ends_on`, `notes`, `origin` |
+| **Rate** | What an hour of billable time not yet billed is charged at. | `id`, `amount`, `currency` | `project`, `task`, `person`, `starts_on`, `ends_on`, `notes`, `origin` |
+
+A person's **cost rates**, what an hour of their time costs the organisation, are a dated list on the person record (below).
 
 Here is a time entry. Ana spent three hours on design for the website rebuild on 4 January 2027, and it has been billed on invoice 2027-001 (the last two fields come from the billing extension, below):
 
@@ -66,7 +67,7 @@ task = "design"
 
 **Notes are written for the client.** `notes` is a short description of the work that can be given to the client as is: it may appear on an invoice line or in a progress report. Keep it to one line. Most notes run under 100 characters. In ten years of one real team's entries, the median note was 25 characters, nine in ten were under 80, and fewer than 2 in 100 were over 200. There is no limit in the contract, so imports never fail on a long note.
 
-**Billable is a yes or no.** `billable = true` means this time may be charged to a client. What it is charged at lives in Rate records, never on the entry.
+**Billable is a yes or no.** `billable = true` means this time may be charged to a client. What time not yet billed will be charged at lives in Rate records. What billed time was charged at lives on the invoice line that billed it (below, *The rate of billed time*).
 
 **Corrections are new entries.** To fix time that should not be edited any more (finished, or billed), add a new entry with negative `minutes` and `corrects` set to the id of the entry it fixes. Negative minutes are only for corrections like this. `corrects` is recommended but not required, because time imported from elsewhere may carry corrections with no link. Negative minutes are not refused, because a real mirror of years of entries held a small number of negative entries, some slips and some deliberate credits against earlier time, and refusing them would lose real records; an importer may still be told to refuse them.
 
@@ -78,12 +79,13 @@ task = "design"
 implements = ['gitsheets.io/timesheet/time-entry/v1', 'gitsheets.io/timesheet/time-entry-billing/v1']
 ```
 
-gitsheets checks every record against both contracts. The extension adds two fields:
+gitsheets checks every record against both contracts. The extension adds three fields:
 
 - `billed = true` marks time that has been billed. With `invoice`, it was billed on that invoice. Without `invoice`, it was billed outside any invoice record, for example marked billed by hand in the tracker it came from.
 - `invoice` is the id of a ledger invoice record, or a `<system>:<id>` reference to an invoice kept elsewhere. It is only ever set together with `billed = true`.
+- `billed_rate` is the rate the entry was billed at, as the system it was imported from recorded it: `amount` in whole cents and `currency`, as on a Rate record. Only importers write it, and only with `billed = true` (below, *The rate of billed time*).
 
-A billed entry is not edited; fix it with a correcting entry. A sheet that does not track billing leaves the extension out, and the names `billed` and `invoice` stay reserved for it.
+A billed entry is not edited; fix it with a correcting entry. A sheet that does not track billing leaves the extension out, and the names `billed`, `invoice` and `billed_rate` stay reserved for it.
 
 This is the pattern for any workflow that layers its own state onto time entries, such as approval or payroll export: a small contract of its own, adopted by the sheets that want it, so the core stays the same for everyone. Why: [0001](specs/decisions/0001-billing-as-an-extension-contract.md).
 
@@ -106,14 +108,14 @@ updated_at = "2027-01-06T09:10:00-05:00"
 
 - **Every day up to and including `through` is finished** for that person. That includes days with no entries, which count as no time.
 - **With no record, nothing is stated as finished.** That is never an error.
-- **It is its own sheet**, `done-through/<person>.toml`, not a field on the person record. The person record is written by an administrator and shared with other apps, while this date is moved by the person, or their agent, every week. Review rules and code owners work per file, so the two need different files.
+- **It is its own sheet**, `done-through/<person>.toml`, not a field on the person record, because the two are written differently. The person record is written rarely, by an administrator, and shared with other apps, while this date is moved by the person, or their agent, every week, and its check compares two commits.
 
 **Rules a tool enforces.** JSON Schema checks one record at a time, so these are checked by `tools/check_done_through.py`, between two commits or against the working tree. Run it in CI:
 
 1. `through` only moves forward.
 2. No time entry dated on or before a person's `through` is added, changed or removed. The exceptions are a correcting entry (one with `corrects`), and the billing extension's fields `billed` and `invoice`, which accepting an invoice sets.
 3. A period is complete for a person when their `through` is on or after its last day.
-4. A billed entry (`billed = true`) is not changed or removed, whatever its date, except its billing fields.
+4. A billed entry (`billed = true`) is not changed or removed, whatever its date, except its billing fields (`billed`, `invoice`, `billed_rate`).
 
 ```console
 $ python3 -I tools/check_done_through.py <repo> --from origin/main     # working tree against main
@@ -124,11 +126,11 @@ $ python3 -I tools/check_done_through.py <repo> --from origin/main     # working
 - **Submit through a date.** A person finishes their time up to any day, not only a week's end, by moving `through` forward in the same change as their last entries. A week is a shortcut: submit through Friday or Sunday.
 - **Month close.** A month is closed when everyone's `through` is on or after its last day.
 - **Invoice runs.** A producer can refuse a period someone has not finished: `tools/draft_invoices.py --require-done-through`.
-- **Review, where you want it,** is a pull request that moves `through`, with branch protection and code owners on `done-through/`. No status field is needed.
+- **Review, where you want it,** is a pull request that moves `through`. No status field is needed.
 
 ### Rates
 
-A Rate record says what one hour of billable time is charged at, from a date, for a scope:
+A Rate record says what one hour of billable time is charged at, from a date, for a scope. Rate records are the price list an organisation keeps for time not yet billed: a producer prices a draft invoice line from them. They are never used to price time already billed, and they are not rebuilt from the history of what was billed. Why: [0002](specs/decisions/0002-rate-on-the-invoice-line.md). An importer may seed the list with the rates the source is configured with today, copied as they stand and with no `starts_on` (since always), as the source itself would apply them; those also price only time not yet billed, and a rate the organisation adds later takes over from its own `starts_on`.
 
 ```toml
 # rates/acme-website-rebuild-content-migration.toml
@@ -143,7 +145,7 @@ task = "content-migration"
 - **Scope** is any of `project`, `task` and `person`. A field left out matches everything, so a rate with none of them is the default for everyone.
 - **Dates:** `starts_on` is the first day it applies. A newer rate for the same scope replaces it from its own `starts_on`; `ends_on` can stop it earlier.
 
-**Which rate prices an entry.** Take the rates whose dates cover the entry's date and whose scope fields all match the entry. Then pick the most specific, in this order:
+**Which rate prices an entry not yet billed.** Take the rates whose dates cover the entry's date and whose scope fields all match the entry. Then pick the most specific, in this order:
 
 1. project, task and person
 2. project and task
@@ -162,32 +164,82 @@ There is no rate per role. In the tracker this kit was tested against, a role is
 
 ### Cost rates
 
-A Cost rate record says what an hour of one person's time costs the organisation, from a date:
+What an hour of a person's time costs the organisation is a dated list on the person record, `cost_rates`:
 
 ```toml
-# cost-rates/ana/ana-2027.toml
-amount = 9500             # 95.00 per hour, in cents
+# people/ana.toml
+email = "ana@example.org"
+id = "ana"
+name = "Ana Lima"
+timezone = "America/New_York"
+
+[[cost_rates]]
+amount = 9000             # 90.00 per hour, in cents
 currency = "USD"
-id = "ana-2027"
+starts_on = "2026-01-01"
+
+[[cost_rates]]
+amount = 9500
+currency = "USD"
 notes = "Annual review"
-person = "ana"
 starts_on = "2027-01-01"
 ```
 
-- **Always one person.** Cost rates have no project or task scope.
-- **The same dates as billable rates.** For a person on a date, the current cost rate is the one with the latest `starts_on` on or before it, unless its `ends_on` has passed. Two with the same `starts_on` make the lookup ambiguous. With none, the cost is unknown.
-- **Its own sheet.** Cost rates are sensitive. They are kept in `cost-rates/<person>/`, never on the person record, so that review rules and code owners can cover them on their own. Anyone who can read the repository can read them: keep them in a separate repository when people who read the timesheet must not see them.
+- **Each item** has `amount` and `currency`, and may have `starts_on`, `ends_on`, `notes` and `origin`.
+- **The same dates as billable rates.** For a person on a date, the current cost rate is the item with the latest `starts_on` on or before it (no `starts_on` counts as earliest), unless its `ends_on` has passed. Two with the same `starts_on` make the lookup ambiguous. With none, the cost is unknown.
+- **On the person, not a sheet of its own.** A repository is read all or nothing (*Who can read what*, below), so a separate sheet would hide cost rates from no one.
 
-**What applied to this person, on this project, on this day.** `tools/check_rates.py` runs both lookups for every time entry and counts the outcomes: exactly one rate, none, or ambiguous. It exits 1 on an ambiguous lookup:
+### The rate of billed time
+
+Once time is billed, its rate is a fact about that bill, so it is not looked up again in Rate records.
+
+- **On the invoice line.** A line drafted from time lists the entries it bills in `time_entries`, and holds one `unit_amount`. **A line that lists time entries has a single rate:** entries billed at different rates go on separate lines, and the line's `amount` is its `quantity` times `unit_amount`.
+- **On the entry, for imported history only.** A system whose invoice lines do not say which entries they cover leaves the rate it recorded on each entry as the only record of it. An importer copies that into the billing extension's `billed_rate`, on billed entries only. The kit's own tools never write it.
+
+**The rate of a billed entry** is the `unit_amount` of the sent ledger invoice line that lists it, in that invoice's currency; otherwise its `billed_rate`; otherwise it is unknown. `tools/rates.py` holds that rule once (`BilledRates`), and the tools share it.
+
+**What applied to each entry.** `tools/check_rates.py` counts, for every time entry: the billable rate of billable time not yet billed (exactly one, none, or ambiguous), where the rate of billed time comes from (invoice line, entry, or unknown; pass `--ledger` to read the lines), and the cost rate. It exits 1 on an ambiguous lookup:
 
 ```console
-$ python3 -I tools/check_rates.py timesheet/
-entries: 8, billable: 7
-billable rate (billable entries): one 7, none 0, ambiguous 0
-cost rate (all entries): one 8, none 0, ambiguous 0
-billable entries with exactly one billable and one cost rate: 7
+$ python3 -I tools/check_rates.py timesheet/ --ledger ledger/
+entries: 10, billed: 7, billable not yet billed: 2
+billable rate (billable entries not yet billed): one 2, none 0, ambiguous 0
+billed rate (billed entries): invoice line 6, entry 1, unknown 0
+cost rate (all entries): one 10, none 0, ambiguous 0
 rates: ok
 ```
+
+### How a project is billed
+
+A project may say how it is billed, in a `billing` table:
+
+```toml
+# projects/acme-website-rebuild.toml
+billable = true
+...
+
+[billing]
+method = "hourly"
+
+[billing.budget]
+minutes = 6000            # 100 hours
+period = "project"
+```
+
+- **`method`** is `hourly` (billable time is priced from Rate records; which rate applies, by project, task or person, is the lookup's job), `fixed_fee` (the fee is an invoice line a person adds; time is not priced) or `none` (not billed from time).
+- **`fee`** is the fixed fee, `amount` in cents and `currency`, only on `fixed_fee`. It may be left out there, because imported history holds fixed-fee projects with no fee recorded.
+- **`budget`** is `minutes`, or `amount` with `currency`, exactly one of the two, over a `period`: `project` (the whole project) or `month` (resets each month).
+- **With `billable`:** `hourly` and `fixed_fee` need the project's `billable = true`, and gitsheets refuses either without it. `none` goes with either: with `billable = false` the time is not billable; with `billable = true` it may be marked billable but is invoiced by hand, not from time. A project with no `billing` is treated as `hourly`.
+
+`tools/draft_invoices.py` drafts time lines only on `hourly` projects. On a `fixed_fee` project it drafts none, and on a `none` project nothing; it counts the billable time it skipped on each.
+
+### Imports are faithful
+
+An importer carries what its source recorded, as recorded, and never matches or normalizes records on the side: it does not try to match the rate stamped on an entry to an invoice line. What no kit field fits stays in its `x_<system>` fields. Records the kit creates are normalized. So an imported billed entry's rate is its stamp (`billed_rate`), and the rate of an entry the kit bills is its invoice line's. The rule is in [specs/principles.md](specs/principles.md).
+
+### Who can read what
+
+A repository is all or nothing: anyone who can read it reads everything in it. Narrower access is the job of an API gateway in front of the repository, and direct access to the repository is only for people with full access. So the kits never split data into its own sheet or file to control who sees it; what belongs on a record is embedded in it. A sheet of its own needs a reason in how the data is written, as done-through has. The rule is in [specs/principles.md](specs/principles.md).
 
 ### Adding your own fields
 
@@ -225,7 +277,7 @@ Its settings (`timesheet/.gitsheets/week-approvals.toml`) have their own schema 
 
 - Approval and review (see above)
 - Running timers: an entry is finished time, and a timer app keeps its own state until it writes one
-- Who may see or edit what (permissions)
+- Who may see or edit what (permissions): that belongs to an API gateway in front of the repository (*Who can read what*, above)
 - Which people and tasks are allowed on which project (assignments)
 - Time off (leave). It is a different kind of fact from time worked, and will get its own contract later (person, date range, kind). Until then an organisation may keep logging it to a project of its own, as many trackers have it do.
 - Rounding for billing: store the real minutes, and round when you invoice (`tools/draft_invoices.py --round-up-minutes 30`)
@@ -263,20 +315,20 @@ $ python3 -I tools/accept_invoice.py timesheet/ invoice.json \
     | gitsheets upsert time-entries - --message "accept invoice 2027-001"
 ```
 
-**Checking invoices against time.** `tools/check_billing.py` checks the ledger and the timesheet against each other: every entry a line lists exists; on a sent invoice, every listed entry has `billed = true` and names that invoice; no entry is listed on two invoices (void ones count nowhere); and an entry that names a ledger invoice names one that exists. The reverse is not required, because lineage is optional. It prints the billed entries by kind, and each broken rule with its count and the entry ids:
+**Checking invoices against time.** `tools/check_billing.py` checks the ledger and the timesheet against each other: every entry a line lists exists; on a sent invoice, every listed entry has `billed = true` and names that invoice; no entry is listed on two invoices (void ones count nowhere); an entry that names a ledger invoice names one that exists; a line that lists entries has a single rate (its `amount` is `quantity` times `unit_amount`); and an entry with `billed_rate` listed on a line has that line's rate. The reverse is not required, because lineage is optional. It prints the billed entries by kind and by where their rate comes from, and each broken rule with its count and the entry ids:
 
 ```console
 $ python3 -I tools/check_billing.py timesheet/ ledger/
 ```
 
-**Drafting an invoice from time.** `tools/draft_invoices.py` is a small reference producer. For a period and a customer it takes the billable, unbilled entries and prices each one with its rate. It then groups them into lines by project, project and task, person, entry or one line, and writes draft invoices. A line's quantity is its entries' minutes in hours, rounded half up to 0.01:
+**Drafting an invoice from time.** `tools/draft_invoices.py` is a small reference producer. For a period and a customer it takes the billable entries not yet billed and prices each one with its Rate record. Billed time is never drafted again. It then groups them into lines by project, project and task, person, entry or one line, with one line per rate in a group, and writes draft invoices. A line's quantity is its entries' minutes in hours, rounded half up to 0.01:
 
 ```console
 $ python3 -I tools/draft_invoices.py timesheet/ --from 2027-01-01 --to 2027-01-31 \
     --customer acme --group project-task [--round-up-minutes 30]
 ```
 
-The invoice in `ledger/` was made this way from the sample entries and rates, and `scripts/validate.sh` checks that it still matches.
+The invoice in `ledger/` was made this way from the sample entries and rates, before it was accepted, and `scripts/validate.sh` checks that it still matches.
 
 ## Payments
 
@@ -346,7 +398,6 @@ To start your own timesheet, copy `timesheet/.gitsheets/` into a new git reposit
 | Task | `gitsheets.io/timesheet/task/v1` |
 | Done through | `gitsheets.io/timesheet/done-through/v1` |
 | Rate | `gitsheets.io/timesheet/rate/v1` |
-| Cost rate | `gitsheets.io/timesheet/cost-rate/v1` |
 | Time entry billing (extension) | `gitsheets.io/timesheet/time-entry-billing/v1` |
 | Invoice | `gitsheets.io/ledger/invoice/v1` |
 | Payment | `gitsheets.io/ledger/payment/v1` |
@@ -359,7 +410,7 @@ A vendor's own record format is a contract too. Importing from a vendor takes th
 
 | Vendor | Contracts | Validate a mirror |
 | --- | --- | --- |
-| Harvest | `harvestapp.com/harvest/{time-entry,user,client,project,task,invoice,expense,estimate,invoice-payment,user-cost-rate,company}/v1` | `mappings/harvest/validate-mirror.sh <repo> [--branch <name>]` |
+| Harvest | `harvestapp.com/harvest/{time-entry,user,client,project,task,invoice,expense,estimate,invoice-payment,user-cost-rate,company,project-task-assignment,project-user-assignment}/v1` | `mappings/harvest/validate-mirror.sh <repo> [--branch <name>]` |
 
 To bring a mirror up to date from the API (GET only, incremental by `updated_since`), see `mappings/harvest/sync.sh`.
 

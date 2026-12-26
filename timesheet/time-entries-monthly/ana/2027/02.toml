@@ -1,0 +1,10 @@
+billable_minutes = 120
+configTree = "73436bdf77d5689268d42abc491f3be85e758bc2"
+date = 2027-02-01
+entries = 1
+minutes = 120
+person = "ana"
+sourceTree = "40243f2b0b80266155239ecacd56dfef1ad3ddd6"
+
+[minutes_by_project]
+acme-website-rebuild = 120

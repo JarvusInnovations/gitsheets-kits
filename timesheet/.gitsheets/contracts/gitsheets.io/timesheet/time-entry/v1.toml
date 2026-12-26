@@ -9,7 +9,7 @@ type = "object"
 end = ["start"]
 
 [properties.billable]
-description = "Whether this time may be charged to a client. Absent means not stated (treat as not billable). What it is charged at is a rate (gitsheets.io/timesheet/rate/v1), never part of the entry."
+description = "Whether this time may be charged to a client. Absent means not stated (treat as not billable). Time not yet billed is priced from rates (gitsheets.io/timesheet/rate/v1). What billed time was charged at is the unit_amount of the invoice line that lists it, or, for imported history, billed_rate (gitsheets.io/timesheet/time-entry-billing/v1)."
 type = "boolean"
 
 [properties.corrects]

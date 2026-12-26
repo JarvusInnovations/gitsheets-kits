@@ -4,3 +4,10 @@ code = "AC-104"
 id = "acme-website-rebuild"
 name = "Website rebuild"
 starts_on = "2026-11-02"
+
+[billing]
+method = "hourly"
+
+[billing.budget]
+minutes = 6000
+period = "project"

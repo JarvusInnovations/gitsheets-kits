@@ -15,7 +15,9 @@ upsert, which is one commit:
 It refuses (exit 1, nothing printed) when the invoice is not sent, when a
 named entry does not exist, or when an entry is already billed on another
 invoice. With --void it prints the reverse for a voided invoice: billed and
-invoice removed from each entry that names it.
+invoice removed from each entry that names it, and billed_rate with them,
+since it is valid only on billed time. It never writes billed_rate: for time
+this invoice bills, the rate is the unit_amount of the line that lists it.
 
 Standard library only (Python 3.11+).
 """
@@ -50,6 +52,7 @@ def main(argv=None):
                 continue
             e.pop('invoice', None)
             e.pop('billed', None)
+            e.pop('billed_rate', None)
         else:
             if e.get('invoice') not in (None, inv['id']):
                 sys.exit(f"refused: time entry {i} is already billed on {e['invoice']}")

@@ -1,0 +1,11 @@
+id = 4002
+project_id = 102
+project_name = "Support"
+user_id = 12
+user_name = "Ben Okafor"
+is_active = true
+is_project_manager = false
+use_default_rates = false
+hourly_rate = 140.0
+created_at = "2024-01-02T10:00:00Z"
+updated_at = "2024-01-02T10:00:00Z"

@@ -1,5 +1,6 @@
-# What an hour of billable time is charged at. Kept apart from time entries:
-# an entry never carries money, and a rate change never rewrites history.
+# What an hour of billable time not yet billed is charged at: the price list
+# the organisation keeps. A rate change never rewrites history: what billed
+# time was charged at is on the invoice line that billed it.
 [gitsheet]
 root = 'rates'
 path = '${{ id }}'

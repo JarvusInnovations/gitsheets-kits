@@ -1,6 +1,6 @@
 "$id" = "https://gitsheets.io/ledger/invoice/v1"
 "$schema" = "http://json-schema.org/draft-07/schema#"
-description = "A bill to a customer. The ledger owns invoice records; any producer (a timesheet tool, an invoice generator, a person) submits one as a draft, and it becomes sent when it is issued. A sent invoice is not edited: a correction is a new invoice, a credit note (kind = credit) or a ledger journal. Whether it is paid is derived from the ledger transactions that settle it, never stored. The rendered document the customer received is a gitsheets attachment on the record named invoice.pdf. Fields not defined here are allowed; name your own with an x_ prefix (x_<namespace>_<name>, or a table x_<namespace>) so a later contract version can never collide with them."
+description = "A bill to a customer. The ledger owns invoice records; any producer (a timesheet tool, an invoice generator, a person) submits one as a draft, and it becomes sent when it is issued. A sent invoice is not edited: a correction is a new invoice, a credit note (kind = credit) or a ledger journal. Whether it is paid is derived from the ledger transactions that settle it, never stored. The rendered document the customer received is a gitsheets attachment on the record named invoice.pdf. A line that lists time entries has a single rate, its unit_amount; entries billed at different rates go on separate lines. Fields not defined here are allowed; name your own with an x_ prefix (x_<namespace>_<name>, or a table x_<namespace>) so a later contract version can never collide with them."
 required = ["id", "customer", "status", "currency", "lines", "subtotal", "tax", "total"]
 title = "Invoice"
 type = "object"
@@ -85,7 +85,7 @@ minItems = 1
 type = "array"
 
 [properties.lines.items]
-description = "One line of the invoice."
+description = "One line of the invoice. A line that lists time_entries has a single rate: it carries quantity and unit_amount, unit_amount applies to every entry it lists, and amount is quantity times unit_amount, rounded half up. Entries billed at different rates go on separate lines."
 required = ["description", "amount"]
 type = "object"
 
@@ -134,7 +134,7 @@ pattern = '^[a-z][a-z0-9+.-]*:[^\s]+$'
 type = "string"
 
 [properties.lines.items.properties.time_entries]
-description = "The time entries this line bills, by id (gitsheets.io/timesheet/time-entry/v1): the lineage a producer records at billing time, when it knows which entries make up the line. Once the invoice is sent, each one carries billed = true and names this invoice (gitsheets.io/timesheet/time-entry-billing/v1). Leave it out when that is not known, as in an import from a system that records only which invoice an entry was billed on: the entries still name the invoice."
+description = "The time entries this line bills, by id (gitsheets.io/timesheet/time-entry/v1): the lineage a producer records at billing time, when it knows which entries make up the line. Every entry listed is billed at the line's unit_amount. Once the invoice is sent, each one carries billed = true and names this invoice (gitsheets.io/timesheet/time-entry-billing/v1). Leave it out when that is not known, as in an import from a system that records only which invoice an entry was billed on: the entries still name the invoice."
 type = "array"
 uniqueItems = true
 
@@ -148,7 +148,7 @@ minLength = 1
 type = "string"
 
 [properties.lines.items.properties.unit_amount]
-description = "The charge for one unit. Integer minor units of the currency (cents for USD: 1250 is 12.50)."
+description = "The charge for one unit. On a line that lists time_entries, the rate every one of them was billed at. Integer minor units of the currency (cents for USD: 1250 is 12.50)."
 type = "integer"
 
 [properties.notes]

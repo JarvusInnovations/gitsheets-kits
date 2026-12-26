@@ -37,7 +37,8 @@ cd "$repo" 2>/dev/null || { echo "error: no such directory: $repo" >&2; exit 2; 
 # sheet:contract
 pairs="time-entries:time-entry users:user clients:client projects:project tasks:task
 invoices:invoice expenses:expense estimates:estimate invoice-payments:invoice-payment
-user-cost-rates:user-cost-rate company:company"
+user-cost-rates:user-cost-rate company:company project-task-assignments:project-task-assignment
+project-user-assignments:project-user-assignment"
 
 # Turn the issue strings gitsheets-axi reports ("<record> <path>: <message> [<contract>]")
 # into a tally that keeps no record key and no value.

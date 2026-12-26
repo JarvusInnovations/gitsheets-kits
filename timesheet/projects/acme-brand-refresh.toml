@@ -1,0 +1,11 @@
+billable = true
+client = "acme"
+id = "acme-brand-refresh"
+name = "Brand refresh"
+
+[billing]
+method = "fixed_fee"
+
+[billing.fee]
+amount = 800000
+currency = "USD"

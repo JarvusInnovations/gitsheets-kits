@@ -1,0 +1,8 @@
+billable = true
+date = "2027-02-01"
+id = "01jkb2c4d6e8f0g2h4j6k8m0n2"
+minutes = 120
+notes = "Footer and navigation"
+person = "ana"
+project = "acme-website-rebuild"
+task = "design"

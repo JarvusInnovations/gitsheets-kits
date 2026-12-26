@@ -1,10 +1,10 @@
 billable_minutes = 90
-configTree = "8844e74cfac83f12f1002a10e85594d1940becb6"
+configTree = "73436bdf77d5689268d42abc491f3be85e758bc2"
 date = 2026-12-01
 entries = 1
 minutes = 90
 person = "ben"
-sourceTree = "48e03fc7602235ccad033cdf34dee33dbcfef346"
+sourceTree = "7c17dfd9e49838b0ad2244626cfe33773b5eace1"
 
 [minutes_by_project]
 acme-support = 90

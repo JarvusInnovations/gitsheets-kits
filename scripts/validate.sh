@@ -9,12 +9,12 @@
 # 3. every sample record file is canonical
 # 4. the monthly and yearly rollups are fresh
 # 5. the sample invoice is exactly what tools/draft_invoices.py drafts from
-#    the sample time entries and rates
+#    the sample time entries and rates, as they stood before it was accepted
 # 6. records that break the rules are refused, with the error shown
 # 7. records that look odd but are allowed are accepted
 # 8. tools/check_done_through.py and its tests; tools/check_billing.py,
 #    tools/check_payments.py and tools/check_rates.py on the examples, and
-#    their tests
+#    their tests; tools/draft_invoices.py's tests
 # 9. the Harvest vendor contracts accept the Harvest fixture, and the mirror
 #    validator tallies broken records (tests/test_harvest_mirror.sh)
 # 10. the Harvest sync against canned API pages, with no network
@@ -73,8 +73,13 @@ done
 
 echo "== 5. the sample invoice is what the producer drafts"
 norm='{lines: (.lines | map(.quantity |= (. * 1.0))), subtotal, tax, total}'
-drafted=$(python3 -I "$here/tools/draft_invoices.py" "$work/timesheet" --from 2027-01-01 --to 2027-01-31 \
-            --customer acme --include-billed 2>/dev/null | jq -c "$norm")
+# The producer drafts only time not yet billed, so draft from a copy with the
+# invoice's billing taken off its entries, as they were before it was accepted.
+cp -R "$work/timesheet" "$work/unbilled"
+grep -rlx 'invoice = "2027-001"' "$work/unbilled/time-entries" \
+  | xargs sed -i '/^billed = true$/d; /^invoice = "2027-001"$/d'
+drafted=$(python3 -I "$here/tools/draft_invoices.py" "$work/unbilled" --from 2027-01-01 --to 2027-01-31 \
+            --customer acme 2>/dev/null | jq -c "$norm")
 recorded=$(python3 -I -c 'import tomllib, json, sys; print(json.dumps(tomllib.load(open(sys.argv[1], "rb"))))' \
              "$work/ledger/invoices/acme/2027-001.toml" | jq -c "$norm")
 if [ -n "$drafted" ] && [ "$drafted" = "$recorded" ]; then
@@ -114,12 +119,22 @@ refuse $T "end without start" time-entries \
 refuse $T "date not a calendar date" time-entries \
   '{"id":"bad-4","person":"ana","date":"2027-02-30","project":"acme-support","minutes":1}' || fail=1
 refuse $T "project without a name" projects '{"id":"no-name"}' || fail=1
+refuse $T "hourly billing on a project not marked billable" projects '{"id":"bad-proj-1","name":"x","billable":false,"billing":{"method":"hourly"}}' || fail=1
+refuse $T "fixed-fee billing with billable left out" projects '{"id":"bad-proj-2","name":"x","billing":{"method":"fixed_fee"}}' || fail=1
+refuse $T "a fee on a project billed hourly" projects '{"id":"bad-proj-3","name":"x","billable":true,"billing":{"method":"hourly","fee":{"amount":100,"currency":"USD"}}}' || fail=1
+refuse $T "a budget of both minutes and money" projects '{"id":"bad-proj-4","name":"x","billable":true,"billing":{"method":"hourly","budget":{"minutes":60,"amount":100,"currency":"USD","period":"project"}}}' || fail=1
+refuse $T "a budget with no period" projects '{"id":"bad-proj-5","name":"x","billable":true,"billing":{"method":"hourly","budget":{"minutes":60}}}' || fail=1
+refuse $T "a billing method outside the list" projects '{"id":"bad-proj-6","name":"x","billable":true,"billing":{"method":"retainer"}}' || fail=1
 refuse $T "rate without a currency" rates '{"id":"bad-rate-1","amount":15000}' || fail=1
 refuse $T "rate amount in dollars" rates '{"id":"bad-rate-2","amount":150.5,"currency":"USD"}' || fail=1
 refuse $T "rate currency in lowercase" rates '{"id":"bad-rate-3","amount":15000,"currency":"usd"}' || fail=1
-refuse $T "cost rate without a person" cost-rates '{"id":"bad-cost-1","amount":9000,"currency":"USD"}' || fail=1
-refuse $T "cost rate below zero" cost-rates '{"id":"bad-cost-2","person":"ana","amount":-1,"currency":"USD"}' || fail=1
-refuse $T "cost rate amount in dollars" cost-rates '{"id":"bad-cost-3","person":"ana","amount":90.5,"currency":"USD"}' || fail=1
+refuse $T "cost rate without a currency" people '{"id":"carla","name":"Carla","cost_rates":[{"amount":9000}]}' || fail=1
+refuse $T "cost rate below zero" people '{"id":"carla","name":"Carla","cost_rates":[{"amount":-1,"currency":"USD"}]}' || fail=1
+refuse $T "cost rate amount in dollars" people '{"id":"carla","name":"Carla","cost_rates":[{"amount":90.5,"currency":"USD"}]}' || fail=1
+refuse $T "billed_rate on an entry not marked billed (billing extension)" time-entries \
+  '{"id":"bad-10","person":"ana","date":"2027-01-08","project":"acme-support","minutes":60,"billable":true,"billed_rate":{"amount":15000,"currency":"USD"}}' || fail=1
+refuse $T "billed_rate without a currency" time-entries \
+  '{"id":"bad-11","person":"ana","date":"2027-01-08","project":"acme-support","minutes":60,"billable":true,"billed":true,"billed_rate":{"amount":15000}}' || fail=1
 refuse $L "payment without a currency" payments \
   '{"id":"bad-pay-1","invoice":"2027-001","amount":100,"paid_on":"2027-03-02","recorded_at":"2027-03-02T09:00:00Z"}' || fail=1
 refuse $L "payment amount in dollars" payments \
@@ -154,6 +169,8 @@ accept() {
   if $AXI upsert "$sheet" --data "$data" >/dev/null 2>&1; then echo "$label: accepted"
   else echo "FAIL: $label refused"; return 1; fi
 }
+accept $T "not billed from time, though its time may be marked billable" projects '{"id":"ok-proj-1","name":"Pro bono","billable":true,"billing":{"method":"none"}}' || fail=1
+accept $T "a fixed fee with no fee recorded (as imported)" projects '{"id":"ok-proj-2","name":"Imported fixed fee","billable":true,"billing":{"method":"fixed_fee"}}' || fail=1
 accept $T "start without end (a plain fact)" time-entries \
   '{"id":"ok-1","person":"ana","date":"2027-01-08","project":"acme-support","minutes":15,"start":"2027-01-08T09:00:00-05:00"}' || fail=1
 accept $T "negative minutes without corrects" time-entries \
@@ -174,7 +191,9 @@ accept $L "a payment paid back (negative), with no method or reference" payments
   '{"id":"ok-pay-1","invoice":"2027-001","amount":-500,"currency":"USD","paid_on":"2027-03-10","recorded_at":"2027-03-10T09:00:00Z","notes":"Overpayment returned"}' || fail=1
 accept $L "a payment of zero" payments \
   '{"id":"ok-pay-2","invoice":"2027-001","amount":0,"currency":"USD","paid_on":"2027-03-10","recorded_at":"2027-03-10T09:00:00Z"}' || fail=1
-accept $T "a cost rate with no dates (applies always)" cost-rates '{"id":"ok-cost-1","person":"ben","amount":0,"currency":"USD"}' || fail=1
+accept $T "a person with a cost rate of zero and no dates (applies always)" people '{"id":"carla","name":"Carla","cost_rates":[{"amount":0,"currency":"USD"}]}' || fail=1
+accept $T "imported billed history with the rate its source recorded" time-entries \
+  '{"id":"ok-5","person":"ana","date":"2027-01-08","project":"acme-support","minutes":30,"billable":true,"billed":true,"invoice":"harvest:invoices/2000002","billed_rate":{"amount":17500,"currency":"USD"},"origin":"harvest:time_entries/1000002"}' || fail=1
 
 echo "== 8. finished time stays finished"
 "$here/tests/test_check_done_through.sh" | tail -1 | grep -q 'all tests passed' \
@@ -189,10 +208,12 @@ python3 -I "$here/tools/check_payments.py" "$here/ledger" | tail -1 | grep -qx '
   && echo "check_payments.py: the example's payments agree with its invoices" || { echo "FAIL: check_payments on the example"; fail=1; }
 "$here/tests/test_check_payments.sh" | tail -1 | grep -q 'all tests passed' \
   && echo "check_payments.py: its tests pass" || { echo "FAIL: check_payments tests"; fail=1; }
-python3 -I "$here/tools/check_rates.py" "$here/timesheet" | tail -1 | grep -qx 'rates: ok' \
-  && echo "check_rates.py: every example entry has one rate and one cost rate" || { echo "FAIL: check_rates on the example"; fail=1; }
+python3 -I "$here/tools/check_rates.py" "$here/timesheet" --ledger "$here/ledger" | tail -1 | grep -qx 'rates: ok' \
+  && echo "check_rates.py: every example entry has a rate and a cost rate" || { echo "FAIL: check_rates on the example"; fail=1; }
 "$here/tests/test_check_rates.sh" | tail -1 | grep -q 'all tests passed' \
   && echo "check_rates.py: its tests pass" || { echo "FAIL: check_rates tests"; fail=1; }
+"$here/tests/test_draft_invoices.sh" | tail -1 | grep -q 'all tests passed' \
+  && echo "draft_invoices.py: its tests pass (project billing)" || { echo "FAIL: draft_invoices tests"; fail=1; }
 
 echo "== 9. the Harvest vendor contracts"
 "$here/tests/test_harvest_mirror.sh" | tail -1 | grep -q 'all tests passed' \

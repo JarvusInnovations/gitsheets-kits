@@ -1,3 +1,6 @@
 billable = false
 id = "internal"
 name = "Internal"
+
+[billing]
+method = "none"

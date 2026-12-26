@@ -1,6 +1,6 @@
 "$id" = "https://gitsheets.io/timesheet/person/v1"
 "$schema" = "http://json-schema.org/draft-07/schema#"
-description = "Someone who records time. Fields not defined here are allowed; name your own with an x_ prefix (x_<namespace>_<name>, or a table x_<namespace>) so a later contract version can never collide with them."
+description = "Someone who records time, and what an hour of their time costs the organisation (cost_rates). Fields not defined here are allowed; name your own with an x_ prefix (x_<namespace>_<name>, or a table x_<namespace>) so a later contract version can never collide with them."
 required = ["id", "name"]
 title = "Person"
 type = "object"
@@ -8,6 +8,43 @@ type = "object"
 [properties.active]
 description = "False when the record is archived and should not be offered for new time. Absent means active."
 type = "boolean"
+
+[properties.cost_rates]
+description = "What an hour of this person's time costs the organisation, as a dated history. To find the cost on a date, the current item is the one with the latest starts_on on or before the date (absent starts_on counts as earliest), and it applies unless its ends_on is before the date. A later item replaces an earlier one from its own starts_on. Two items with the same starts_on are a data error: the lookup is ambiguous and a tool reports it rather than picking one. With no applying item the cost is unknown. What an hour is charged at is a different contract, gitsheets.io/timesheet/rate/v1."
+type = "array"
+
+[properties.cost_rates.items]
+required = ["amount", "currency"]
+type = "object"
+
+[properties.cost_rates.items.properties.amount]
+description = "The cost of one hour. Integer minor units of the currency (cents for USD: 1250 is 12.50)."
+minimum = 0
+type = "integer"
+
+[properties.cost_rates.items.properties.currency]
+description = "The currency of amount: an ISO 4217 code in capitals (USD, EUR)."
+pattern = "^[A-Z]{3}$"
+type = "string"
+
+[properties.cost_rates.items.properties.ends_on]
+description = "Last day it applies, YYYY-MM-DD (inclusive). Absent: until replaced. A later item replaces it from its own starts_on whether or not this is set."
+format = "date"
+type = "string"
+
+[properties.cost_rates.items.properties.notes]
+description = "Why this cost rate exists, for people."
+type = "string"
+
+[properties.cost_rates.items.properties.origin]
+description = "Where this record came from, when it was created in another system: <system>:<that system's id>, for example harvest:time_entries/123 or toggl:time_entries/456. The part before the first colon names the system in lowercase; the rest is opaque to this contract. Leave it out for records created here. Importers use it to find a record again on re-import."
+pattern = '^[a-z][a-z0-9+.-]*:[^\s]+$'
+type = "string"
+
+[properties.cost_rates.items.properties.starts_on]
+description = "First day this cost rate applies, YYYY-MM-DD. Absent: since always."
+format = "date"
+type = "string"
 
 [properties.email]
 description = "Contact email. Optional."

@@ -10,6 +10,10 @@ description = "When the record was created in Harvest. RFC 3339, in UTC."
 format = "date-time"
 type = "string"
 
+[properties.default_hourly_rate]
+description = "The user's current default billable rate per hour; a user assignment with use_default_rates = true bills at it. Today's value only. A decimal amount in the record's currency, as Harvest sends it."
+type = "number"
+
 [properties.email]
 description = "Email address."
 type = "string"
