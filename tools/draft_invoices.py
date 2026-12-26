@@ -12,8 +12,10 @@ writes one draft invoice per customer for a period, as JSON Lines ready for
 
 What goes on a draft:
 
-- Every time entry dated in the period whose project belongs to the customer
-  (the project's client), that is billable, and that is not yet billed.
+- Every time entry dated in the period whose project belongs to the customer,
+  that is billable, and that is not yet billed. A project's customer is its
+  client's customer field, or the client's own id when it has none
+  (specs/customers.md).
   Correcting entries (negative minutes) are included and net out inside
   their line. Time already billed is never priced again: its rate is on the
   invoice line that billed it (tools/rates.py, BilledRates).
@@ -151,14 +153,26 @@ def names_of(ts):
     }
 
 
+def customer_of_project(ts):
+    """Project id -> the ledger customer billed for its time: the project's
+    client's customer, or the client's own id. Projects with no client are
+    left out."""
+    clients = {c['id']: c for c in ts.get('clients', [])}
+    out = {}
+    for p in ts['projects']:
+        if p.get('client'):
+            out[p['id']] = clients.get(p['client'], {}).get('customer') or p['client']
+    return out
+
+
 def build_invoices(priced, names, date_from, date_to, group='project-task', round_up_minutes=0):
     """Draft invoices from priced entries. priced is a list of (customer,
     entry, rate), where rate is a dict with amount and currency. Entries are
     grouped into lines by group, with one line per rate within a group."""
     # customer -> currency -> (group key, unit amount) -> [entries]
     buckets = collections.defaultdict(lambda: collections.defaultdict(lambda: collections.defaultdict(list)))
-    for client, e, r in priced:
-        buckets[client][r['currency']][(group_key(group, e), r['amount'])].append(e)
+    for cust, e, r in priced:
+        buckets[cust][r['currency']][(group_key(group, e), r['amount'])].append(e)
 
     invoices = []
     for client in sorted(buckets):
@@ -204,6 +218,7 @@ def draft(ts, date_from, date_to, customer=None, group='project-task', round_up_
     from Rate records. ts is the dict load_timesheet returns. entry_filter, if
     given, is a predicate an entry must also pass."""
     projects = {p['id']: p for p in ts['projects']}
+    customer_of = customer_of_project(ts)
     rates = ts['rate_index']
     skipped = collections.Counter()
     priced = []
@@ -217,7 +232,7 @@ def draft(ts, date_from, date_to, customer=None, group='project-task', round_up_
         if e.get('billed'):
             skipped['already_billed'] += 1
             continue
-        client = projects.get(e.get('project'), {}).get('client')
+        client = customer_of.get(e.get('project'))
         if not client:
             skipped['no_customer'] += 1
             continue
@@ -238,7 +253,7 @@ def draft(ts, date_from, date_to, customer=None, group='project-task', round_up_
 
 
 def load_timesheet(repo):
-    ts = {s: read_records(repo, s) for s in ('people', 'projects', 'tasks', 'rates')}
+    ts = {s: read_records(repo, s) for s in ('people', 'clients', 'projects', 'tasks', 'rates')}
     ts['entries'] = read_records(repo, 'time-entries')
     ts['rate_index'] = Rates(ts['rates'])
     return ts
@@ -249,7 +264,7 @@ def main(argv=None):
     ap.add_argument('timesheet', help='a timesheet repository working tree')
     ap.add_argument('--from', dest='date_from', required=True, help='first day, YYYY-MM-DD')
     ap.add_argument('--to', dest='date_to', required=True, help='last day, YYYY-MM-DD')
-    ap.add_argument('--customer', help='one customer (client id); default all')
+    ap.add_argument('--customer', help='one ledger customer id; default all')
     ap.add_argument('--group', choices=GROUPS, default='project-task')
     ap.add_argument('--round-up-minutes', type=int, default=0)
     ap.add_argument('--require-done-through', action='store_true',
@@ -258,7 +273,7 @@ def main(argv=None):
     ts = load_timesheet(a.timesheet)
     if a.require_done_through:
         through = {r['person']: r['through'] for r in read_records(a.timesheet, 'done-through')}
-        client_of = {p['id']: p.get('client') for p in ts['projects']}
+        client_of = customer_of_project(ts)
         people = {e['person'] for e in ts['entries']
                   if a.date_from <= e['date'] <= a.date_to and e.get('billable')
                   and (not a.customer or client_of.get(e.get('project')) == a.customer)}

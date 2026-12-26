@@ -135,6 +135,10 @@ refuse $T "billed_rate on an entry not marked billed (billing extension)" time-e
   '{"id":"bad-10","person":"ana","date":"2027-01-08","project":"acme-support","minutes":60,"billable":true,"billed_rate":{"amount":15000,"currency":"USD"}}' || fail=1
 refuse $T "billed_rate without a currency" time-entries \
   '{"id":"bad-11","person":"ana","date":"2027-01-08","project":"acme-support","minutes":60,"billable":true,"billed":true,"billed_rate":{"amount":15000}}' || fail=1
+refuse $L "customer without a name" customers '{"id":"bad-cust-1"}' || fail=1
+refuse $L "customer billing contact with a malformed email" customers '{"id":"bad-cust-2","name":"x","billing_contact":{"email":"not-an-email"}}' || fail=1
+refuse $L "customer payment terms below zero" customers '{"id":"bad-cust-3","name":"x","payment_terms_days":-1}' || fail=1
+refuse $L "customer billing address without street lines" customers '{"id":"bad-cust-4","name":"x","billing_address":{"locality":"Springfield"}}' || fail=1
 refuse $L "payment without a currency" payments \
   '{"id":"bad-pay-1","invoice":"2027-001","amount":100,"paid_on":"2027-03-02","recorded_at":"2027-03-02T09:00:00Z"}' || fail=1
 refuse $L "payment amount in dollars" payments \
@@ -171,6 +175,8 @@ accept() {
 }
 accept $T "not billed from time, though its time may be marked billable" projects '{"id":"ok-proj-1","name":"Pro bono","billable":true,"billing":{"method":"none"}}' || fail=1
 accept $T "a fixed fee with no fee recorded (as imported)" projects '{"id":"ok-proj-2","name":"Imported fixed fee","billable":true,"billing":{"method":"fixed_fee"}}' || fail=1
+accept $T "a client billed as another customer" clients '{"id":"acme-labs","name":"Acme Labs","customer":"acme"}' || fail=1
+accept $L "a customer with only an id and a name" customers '{"id":"ok-cust-1","name":"Plain Customer"}' || fail=1
 accept $T "start without end (a plain fact)" time-entries \
   '{"id":"ok-1","person":"ana","date":"2027-01-08","project":"acme-support","minutes":15,"start":"2027-01-08T09:00:00-05:00"}' || fail=1
 accept $T "negative minutes without corrects" time-entries \
