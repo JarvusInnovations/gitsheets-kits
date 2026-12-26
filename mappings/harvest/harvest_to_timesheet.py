@@ -12,6 +12,9 @@ written:
     tasks/<id>.toml
     time-entries/<user_slug>/<YYYY>/<MM>/<DD>/<id>.toml
     invoices/<YYYY>/<id>.toml            (PDF at invoices/<YYYY>/<id>/invoice.pdf)
+    invoice-payments/<invoice_id>/<id>.toml
+    user-cost-rates/<user_slug>/<id>.toml
+    company/<account_id>.toml            (the account's currency, for cost rates)
 
 Sheet roots come from the mirror's .gitsheets/<sheet>.toml. Before reading
 anything it runs validate-mirror.sh on the same branch, and refuses to map a
@@ -19,8 +22,8 @@ mirror that does not validate against harvestapp.com/harvest/*/v1.
 
 Output, in <out-dir>: one JSON Lines file per sheet,
 
-    timesheet:  people, clients, projects, tasks, rates, time-entries
-    ledger:     customers, invoices
+    timesheet:  people, clients, projects, tasks, rates, cost-rates, time-entries
+    ledger:     customers, invoices, payments
 
 plus invoice-pdfs.tsv (record path, PDF path in the mirror) and report.json
 with counts. Load them with load.sh.
@@ -30,6 +33,16 @@ negative hours). rounded_hours is never read. Running timers, zero-hour
 entries and entries that round to zero minutes are skipped and counted.
 Negative hours are carried as negative minutes, or with
 --negative-hours refuse, left out and listed by Harvest id in report.json.
+
+Payments map onto the ledger invoice their invoice became, in its currency;
+a payment whose invoice did not map is counted and left out. Cost rates keep
+Harvest's dated history, in the company record's currency. report.json counts
+what the rate lookup rule (tools/rates.py) gives every mapped entry: one
+billable and one cost rate, none, or ambiguous.
+
+build() does all of it in memory and returns the records and the report, so a
+check on a real mirror can run without writing a record anywhere; main()
+writes them.
 
 Re-import: with --existing <timesheet-repo> (and --existing-ledger
 <ledger-repo>), every record whose origin is already in that repository keeps
@@ -62,6 +75,7 @@ VALIDATE = os.path.join(HERE, 'validate-mirror.sh')
 sys.path.insert(0, os.path.join(HERE, '..', '..', 'tools'))
 from draft_invoices import read_records  # noqa: E402
 from rates import AMBIGUOUS, ONE, CostRates, Rates  # noqa: E402
+from check_rates import tally  # noqa: E402
 
 SYSTEM = 'harvest'
 MAX_SLUG = 60
@@ -88,7 +102,9 @@ RAILS_TO_IANA = {
 }
 
 # Fields on a time entry that carry money or budgets. They never reach a time
-# entry; rates are rebuilt as Rate records from billable_rate.
+# entry; billable rates are rebuilt as Rate records from billable_rate, and
+# cost rates come from the user-cost-rates sheet (cost_rate is only checked
+# against them).
 ENTRY_MONEY_FIELDS = {
     'billable_rate', 'cost_rate', 'task_assignment_hourly_rate', 'user_assignment_hourly_rate',
     'task_assignment_budget', 'user_assignment_budget', 'budgeted',
@@ -386,15 +402,84 @@ def map_invoices(invoices, inv_key, mirror, client_key, project_key):
     return out, pdfs
 
 
-def main(repo, out, branch=None, negative_hours='carry', existing_repo=None, existing_ledger=None):
+def map_payments(payments, invoices, inv_key, mapped_invoice, existing):
+    """Harvest invoice payments as ledger payment records, on the ledger
+    invoice their invoice became and in its currency. A payment whose invoice
+    did not map (no lines) or is not in the mirror is counted and left out."""
+    by_id = {r['id']: r for r in invoices}
+    known = existing.by_origin['payments']
+    out = []
+    for p in sorted(payments, key=lambda p: p['id']):
+        inv = by_id.get(p['invoice_id'])
+        if inv is None:
+            ISSUES['payment_invoice_missing'] += 1
+            continue
+        if p['invoice_id'] not in mapped_invoice:
+            ISSUES['payment_invoice_not_mapped'] += 1
+            continue
+        org = origin('invoices', f"{p['invoice_id']}/payments/{p['id']}")
+        amount = cents(p['amount'], 'payment_amount_not_whole_cents')
+        if amount == 0:
+            ISSUES['payment_zero_amount'] += 1
+        elif amount < 0:
+            ISSUES['payment_negative_amount'] += 1
+        out.append(drop_none({
+            'id': known.get(org) or f"{SYSTEM}-{p['id']}",
+            'invoice': inv_key[p['invoice_id']],
+            'amount': amount,
+            'currency': inv['currency'],
+            'paid_on': p['paid_date'],
+            'recorded_at': p['created_at'],
+            'method': p.get('payment_gateway_name'),
+            'reference': p.get('transaction_id'),
+            'notes': p.get('notes'),
+            'origin': org,
+            'x_harvest': drop_none({
+                'paid_at': p.get('paid_at'),
+                'recorded_by': p.get('recorded_by'),
+                'recorded_by_email': p.get('recorded_by_email'),
+                'payment_gateway_id': p.get('payment_gateway_id'),
+                'updated_at': p.get('updated_at'),
+            }),
+        }))
+    return out
+
+
+def map_cost_rates(cost_rates, person_key, currency, existing):
+    """Harvest user cost rates as cost-rate records, keeping Harvest's dated
+    history: start_date and end_date become starts_on and ends_on. Harvest's
+    cost rates carry no currency; they are in the account's (company) currency,
+    and without one none is mapped."""
+    known = existing.by_origin['cost-rates']
+    out = []
+    for r in sorted(cost_rates, key=lambda r: r['id']):
+        if not currency:
+            ISSUES['cost_rate_without_account_currency'] += 1
+            continue
+        if r['user_id'] not in person_key:
+            ISSUES['cost_rate_person_missing'] += 1
+            continue
+        org = origin('users', f"{r['user_id']}/cost_rates/{r['id']}")
+        out.append(drop_none({
+            'id': known.get(org) or f"{SYSTEM}-{r['id']}",
+            'person': person_key[r['user_id']],
+            'amount': cents(r['amount'], 'cost_rate_not_whole_cents'),
+            'currency': currency,
+            'starts_on': r.get('start_date'),
+            'ends_on': r.get('end_date'),
+            'origin': org,
+            'x_harvest': drop_none({'created_at': r.get('created_at'), 'updated_at': r.get('updated_at')}),
+        }))
+    return out
+
+
+def build(mirror, negative_hours='carry', existing_repo=None, existing_ledger=None, validation=None):
+    """Map a mirror in memory. Returns (sheets, pdfs, report): sheets is a list
+    of (sheet name, records). Nothing is written."""
+    ISSUES.clear()
     issues = ISSUES
-    validation = validate_mirror(repo, branch)
-    try:
-        mirror = Mirror(repo, branch or 'HEAD')
-    except MirrorError as err:
-        sys.exit(f'error: {err}')
-    ex = Existing(existing_repo, ('people', 'clients', 'projects', 'tasks', 'rates', 'time-entries'))
-    exl = Existing(existing_ledger, ('customers', 'invoices'))
+    ex = Existing(existing_repo, ('people', 'clients', 'projects', 'tasks', 'rates', 'cost-rates', 'time-entries'))
+    exl = Existing(existing_ledger, ('customers', 'invoices', 'payments'))
 
     users = mirror.sheet('users')
     clients = mirror.sheet('clients')
@@ -402,6 +487,10 @@ def main(repo, out, branch=None, negative_hours='carry', existing_repo=None, exi
     tasks = mirror.sheet('tasks')
     entries = mirror.sheet('time-entries')
     invoices = mirror.sheet('invoices')
+    payments = mirror.sheet('invoice-payments')
+    user_cost_rates = mirror.sheet('user-cost-rates')
+    company = mirror.sheet('company')
+    account_currency = company[0].get('currency') if company else None
 
     person_key = ex.keys('people', users, 'users',
                          lambda u: u.get('slug') or slugify(f"{u.get('first_name', '')} {u.get('last_name', '')}"))
@@ -601,25 +690,39 @@ def main(repo, out, branch=None, negative_hours='carry', existing_repo=None, exi
             issues['rate_check_differs_from_snapshot'] += 1
     issues['rate_conflicts_same_scope_same_start'] += idx.conflicts
 
+    # Cost rates come from Harvest's dated cost-rate history. Each entry also
+    # carries the cost rate Harvest stamped on it when it was saved: count how
+    # often the history gives that stamp back.
+    out_cost_rates = map_cost_rates(user_cost_rates, person_key, account_currency, ex)
+    cidx = CostRates(out_cost_rates)
+    for oe in out_entries:
+        he = by_id[int(oe['origin'].rsplit('/', 1)[1])]
+        outcome, r = cidx.lookup(oe['person'], oe['date'])
+        if 'cost_rate' not in he:
+            issues['cost_check_unstamped_' + ('has_cost_rate' if outcome == ONE else 'no_cost_rate')] += 1
+        elif outcome == AMBIGUOUS:
+            issues['cost_check_ambiguous'] += 1
+        elif r is None:
+            issues['cost_check_no_cost_rate_resolved'] += 1
+        elif r['amount'] == int((Decimal(str(he['cost_rate'])) * 100).to_integral_value(rounding=ROUND_HALF_UP)):
+            issues['cost_check_matches_snapshot'] += 1
+        else:
+            issues['cost_check_differs_from_snapshot'] += 1
+    issues['cost_rate_conflicts_same_person_same_start'] += cidx.conflicts
+    lookup, _ambiguous = tally(out_entries, rates, out_cost_rates)
+
     customers = [drop_none({'id': client_key[r['id']], 'name': r['name'], 'origin': origin('clients', r['id'])})
                  for r in clients]
     out_invoices, pdfs = map_invoices(invoices, inv_key, mirror, client_key, project_key)
     issues['invoice_pdf_available'] += len(pdfs)
+    out_payments = map_payments(payments, invoices, inv_key, mapped_invoice, exl)
 
     sheets = [('people', people), ('clients', out_clients), ('projects', out_projects),
-              ('tasks', out_tasks), ('rates', rates), ('time-entries', out_entries),
-              ('customers', customers), ('invoices', out_invoices)]
-    os.makedirs(out, exist_ok=True)
-    counts = {}
-    for sheet, rows in sheets:
-        rows = sorted(rows, key=lambda r: r['id'])
-        with open(os.path.join(out, f'{sheet}.jsonl'), 'w', encoding='utf-8') as fh:
-            for r in rows:
-                fh.write(json.dumps(r, sort_keys=True, ensure_ascii=False) + '\n')
-        counts[sheet] = len(rows)
-    with open(os.path.join(out, 'invoice-pdfs.tsv'), 'w') as fh:
-        for rec_path, pdf in sorted(pdfs):
-            fh.write(f'{rec_path}\t{pdf}\n')
+              ('tasks', out_tasks), ('rates', rates), ('cost-rates', out_cost_rates),
+              ('time-entries', out_entries), ('customers', customers), ('invoices', out_invoices),
+              ('payments', out_payments)]
+    sheets = [(sheet, sorted(rows, key=lambda r: r['id'])) for sheet, rows in sheets]
+    counts = {sheet: len(rows) for sheet, rows in sheets}
 
     by_year = collections.defaultdict(lambda: {'entries': 0, 'hours': Decimal(0)})
     for e in entries:
@@ -640,8 +743,16 @@ def main(repo, out, branch=None, negative_hours='carry', existing_repo=None, exi
     report = {
         'mirror': {'commit': mirror.commit, 'validation': validation},
         'input': {'users': len(users), 'clients': len(clients), 'projects': len(projects),
-                  'tasks': len(tasks), 'time_entries': len(entries), 'invoices': len(invoices)},
+                  'tasks': len(tasks), 'time_entries': len(entries), 'invoices': len(invoices),
+                  'invoice_payments': len(payments), 'user_cost_rates': len(user_cost_rates)},
         'output': counts,
+        'rate_lookup': {
+            'entries': lookup['entries'],
+            'billable_entries': lookup['billable_entries'],
+            'billable_rate': {k: lookup['billable_' + k] for k in ('one', 'none', 'ambiguous')},
+            'cost_rate': {k: lookup['cost_' + k] for k in ('one', 'none', 'ambiguous')},
+            'billable_entries_with_one_billable_and_one_cost_rate': lookup['both_one'],
+        },
         'time_entries': {
             'in_mirror': len(entries),
             'mapped': len(out_entries),
@@ -664,10 +775,29 @@ def main(repo, out, branch=None, negative_hours='carry', existing_repo=None, exi
     }
     if report['time_entries']['refused_negative_hours_ids'] is None:
         del report['time_entries']['refused_negative_hours_ids']
+    return sheets, pdfs, report
+
+
+def main(repo, out, branch=None, negative_hours='carry', existing_repo=None, existing_ledger=None):
+    validation = validate_mirror(repo, branch)
+    try:
+        mirror = Mirror(repo, branch or 'HEAD')
+    except MirrorError as err:
+        sys.exit(f'error: {err}')
+    sheets, pdfs, report = build(mirror, negative_hours, existing_repo, existing_ledger, validation)
+    refused_negative = report['time_entries'].get('refused_negative_hours_ids') or []
+    os.makedirs(out, exist_ok=True)
+    for sheet, rows in sheets:
+        with open(os.path.join(out, f'{sheet}.jsonl'), 'w', encoding='utf-8') as fh:
+            for r in rows:
+                fh.write(json.dumps(r, sort_keys=True, ensure_ascii=False) + '\n')
+    with open(os.path.join(out, 'invoice-pdfs.tsv'), 'w') as fh:
+        for rec_path, pdf in sorted(pdfs):
+            fh.write(f'{rec_path}\t{pdf}\n')
     with open(os.path.join(out, 'report.json'), 'w') as fh:
         json.dump(report, fh, indent=2, sort_keys=True)
         fh.write('\n')
-    summary = {k: report[k] for k in ('input', 'output', 'issues')}
+    summary = {k: report[k] for k in ('input', 'output', 'issues', 'rate_lookup')}
     summary['time_entries'] = {k: v for k, v in report['time_entries'].items() if k != 'refused_negative_hours_ids'}
     json.dump(summary, sys.stdout, indent=2, sort_keys=True)
     print()
