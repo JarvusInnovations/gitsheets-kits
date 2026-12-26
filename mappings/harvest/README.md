@@ -8,7 +8,7 @@ Harvest's own record format is itself a contract. The work happens in three step
 
 1. **Mirror.** A sync writes Harvest's records in Harvest's shape, losing nothing, into a gitsheets repository (the *mirror*): one sheet per kind of record.
 2. **Validate.** `validate-mirror.sh` checks every record against the Harvest vendor contracts in `contracts/harvestapp.com/harvest/`.
-3. **Map.** A declared mapping turns the vendor records into the vendor-neutral Timesheet and ledger records (below). It runs the validation itself first, and refuses to map a mirror that does not validate.
+3. **Map.** A declared mapping turns the vendor records into the vendor-neutral Timesheet and ledger records (below). It runs the validation itself first, and refuses to map a mirror that does not validate. Why: [0003](../../specs/decisions/0003-vendor-formats-as-thin-contracts.md).
 
 The vendor contracts are thin. The fields a mapping reads are typed, and required where Harvest always sends them; every other field passes through. Their descriptions record what the fields mean, for example:
 
@@ -138,7 +138,7 @@ The `origin` path is Harvest's own API resource name, so `harvest:time_entries/1
 | `id` | `id`, `origin` | `harvest-<id>`; `harvest:time_entries/<id>` |
 | `user_id` | `person` | The person key of that user |
 | `spent_date` | `date` | Unchanged (`YYYY-MM-DD`) |
-| `hours` | `minutes` | `hours × 60`, rounded half up to a whole minute (away from zero for negative hours). Only the raw `hours` is read. |
+| `hours` | `minutes` | `hours × 60`, rounded half up to a whole minute (away from zero for negative hours). Only the raw `hours` is read. Why: [0004](../../specs/decisions/0004-time-in-whole-minutes.md). |
 | `project_id`, `task_id` | `project`, `task` | The project and task keys |
 | `notes` | `notes` | Unchanged, byte for byte; left out when empty |
 | `billable` | `billable` | Unchanged |
@@ -169,13 +169,13 @@ The `origin` path is Harvest's own API resource name, so `harvest:time_entries/1
 
 | Reason | What it means |
 | --- | --- |
-| `timer_running` | `is_running = true`: a timer is still open, so the time is not finished. The Timesheet holds finished entries only. |
+| `timer_running` | `is_running = true`: a timer is still open, so the time is not finished. The Timesheet holds finished entries only. Why: [0002](../../specs/decisions/0002-finished-time-only-no-timers.md). |
 | `zero_hours` | `hours = 0`. The contract has no zero-minute entries. |
 | `rounds_to_zero_minutes` | Under half a minute of raw hours, which rounds to zero. |
 | `negative_hours_refused` | Only with `--negative-hours refuse`; the Harvest ids are listed in `refused_negative_hours_ids`. |
 | `person_missing`, `project_missing` | The user or project the entry names is not in the mirror. Every time entry must name a project. |
 
-**Negative hours** are carried as negative minutes by default (`--negative-hours carry`), so the Timesheet's totals and Harvest's agree, and so do the invoices that billed them. They have no `corrects` link, which the contract allows for imported time. `--negative-hours refuse` leaves them out instead and lists their ids.
+**Negative hours** are carried as negative minutes by default (`--negative-hours carry`), so the Timesheet's totals and Harvest's agree, and so do the invoices that billed them. They have no `corrects` link, which the contract allows for imported time. `--negative-hours refuse` leaves them out instead and lists their ids. Why: [0006](../../specs/decisions/0006-negative-minutes-carried.md).
 
 **Rounding drift.** `report.json` gives the mirror's raw hours × 60 for all entries and for the mapped ones, the mapped minutes, and the net and absolute difference rounding made (`rounding_drift_net_minutes`, `rounding_drift_abs_minutes`).
 
@@ -248,12 +248,12 @@ Each time entry also carries the cost rate Harvest stamped on it when it was sav
 | `discount_amount` | a negative line, "Discount" | So that subtotal plus tax is the total |
 | `tax_amount` + `tax2_amount` | `tax` | Cents |
 | `amount` | `total` | Cents; `subtotal` is the sum of the lines |
-| `amount` < 0 | `kind = "credit"` | Harvest has no credit-note type: an invoice with a negative total is one. Its lines keep their negative frozen amounts. Harvest records no invoice a credit offsets (its `retainer_id` names a retainer, not an invoice), so `credits` is never set. |
+| `amount` < 0 | `kind = "credit"` | Harvest has no credit-note type: an invoice with a negative total is one. Its lines keep their negative frozen amounts. Harvest records no invoice a credit offsets (its `retainer_id` names a retainer, not an invoice), so `credits` is never set. Why: [0008](../../specs/decisions/0008-credit-notes-use-kind-not-sign.md). |
 | `state` | `status`; `x_harvest.state` | `draft` stays `draft`; `open`, `paid` and `closed` were issued, so they are `sent`. Paid is derived in the ledger, so `paid_date` goes to `x_harvest.paid_on`. |
 | `subject`, `purchase_order`, `payment_term`, `retainer_id`, `estimate_id`, timestamps | `x_harvest.*` | |
 | the PDF | attachment `invoice.pdf` | With `load.sh --pdfs <mirror-repo>` |
 
-**Time entries and lines.** Harvest records which invoice billed an entry (`invoice_id`), never which line. So the mapping says exactly that: each time entry names its invoice (billing extension), and each invoice carries its frozen lines, and nothing ties an entry to a line. Lines never get `time_entries` from this mapping. That field stays in the Invoice contract for a producer that knows, at billing time, which entries each line bills.
+**Time entries and lines.** Harvest records which invoice billed an entry (`invoice_id`), never which line. So the mapping says exactly that: each time entry names its invoice (billing extension), and each invoice carries its frozen lines, and nothing ties an entry to a line. Lines never get `time_entries` from this mapping. That field stays in the Invoice contract for a producer that knows, at billing time, which entries each line bills. Why: [0007](../../specs/decisions/0007-billing-as-an-extension-contract.md).
 
 ## Payments
 
