@@ -154,7 +154,7 @@ task = "content-migration"
 7. person
 8. none (the default)
 
-Within one scope, the rate with the latest `starts_on` on or before the entry's date is the current one, and it applies unless its `ends_on` has passed. A newer rate replaces an older one from its own `starts_on`, whatever the older one's `ends_on` says. Two rates with the same scope and the same `starts_on` are a mistake in the data: the lookup is **ambiguous**, and a tool reports it instead of picking one. An entry with no matching rate has no price, and a producer leaves it off the invoice and reports it. The rule is in `tools/rates.py`, and stated precisely in `specs/payments-and-rates.md`. Why: [0009](specs/decisions/0009-rate-lookup-rule.md).
+Within one scope, the rate with the latest `starts_on` on or before the entry's date is the current one, and it applies unless its `ends_on` has passed. A newer rate replaces an older one from its own `starts_on`, whatever the older one's `ends_on` says. Two rates with the same scope and the same `starts_on` are a mistake in the data: the lookup is **ambiguous**, and a tool reports it instead of picking one. An entry with no matching rate has no price, and a producer leaves it off the invoice and reports it. The rule is in `tools/rates.py`, and stated precisely in `specs/payments-and-rates.md`.
 
 There is no rate per role. In the tracker this kit was tested against, a role is only a name and a list of people, and it carries no rate.
 
@@ -176,7 +176,7 @@ starts_on = "2027-01-01"
 
 - **Always one person.** Cost rates have no project or task scope.
 - **The same dates as billable rates.** For a person on a date, the current cost rate is the one with the latest `starts_on` on or before it, unless its `ends_on` has passed. Two with the same `starts_on` make the lookup ambiguous. With none, the cost is unknown.
-- **Its own sheet.** Cost rates are sensitive. They are kept in `cost-rates/<person>/`, never on the person record, so that review rules and code owners can cover them on their own. Anyone who can read the repository can read them: keep them in a separate repository when people who read the timesheet must not see them. Why: [0010](specs/decisions/0010-cost-rates-as-a-dated-history.md).
+- **Its own sheet.** Cost rates are sensitive. They are kept in `cost-rates/<person>/`, never on the person record, so that review rules and code owners can cover them on their own. Anyone who can read the repository can read them: keep them in a separate repository when people who read the timesheet must not see them.
 
 **What applied to this person, on this project, on this day.** `tools/check_rates.py` runs both lookups for every time entry and counts the outcomes: exactly one rate, none, or ambiguous. It exits 1 on an ambiguous lookup:
 
@@ -249,7 +249,7 @@ An **Invoice** is owned by a ledger, the one place that keeps every invoice and 
 | `kind`, `credits` | no | `invoice` (the default) or `credit`, for a credit note; on a credit note, the id of the invoice it offsets, when it offsets one. |
 
 - **Money is whole cents.** A line's `amount` is normally quantity times `unit_amount`, rounded half up. A line may be negative, for a discount or a prepayment drawn down.
-- **A credit note is an invoice record with `kind = "credit"`.** It is the document a customer receives when money goes back to them or what they owe goes down: its lines carry the negative amounts as issued, and its total is zero or less. `credits` names the invoice it offsets when there is one; a credit can also stand alone, such as a refund of unused prepaid funds. It is settled in the ledger like any invoice, by a refund or by applying it to another invoice. One field marks it, rather than a sign alone, so a zero-total document is never ambiguous and a negative total is never an error passed off as a credit. Why: [0008](specs/decisions/0008-credit-notes-use-kind-not-sign.md).
+- **A credit note is an invoice record with `kind = "credit"`.** It is the document a customer receives when money goes back to them or what they owe goes down: its lines carry the negative amounts as issued, and its total is zero or less. `credits` names the invoice it offsets when there is one; a credit can also stand alone, such as a refund of unused prepaid funds. It is settled in the ledger like any invoice, by a refund or by applying it to another invoice. Not a negative total alone, because then a zero-total document would be ambiguous and a negative total entered in error would pass as a credit.
 - **"Paid" is not a status.** It is worked out from the payments that settle the invoice (below).
 - **The PDF the customer received** is attached to the record as `invoice.pdf`, for example `invoices/acme/2027-001/invoice.pdf`.
 - **Lines live inside the invoice record**, not as records of their own. An invoice is written once and then frozen. Its lines have no life outside it, and its totals must agree with them in one place. The PDF belongs to the whole invoice. Time entries are separate records for the opposite reasons: many people write them at once, each is changed on its own, and they are summed across weeks.

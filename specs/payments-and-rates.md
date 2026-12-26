@@ -55,7 +55,9 @@ What an hour of one person's time costs the organisation.
 | `ends_on` | no | Last day it applies, inclusive. Absent: until replaced. |
 | `notes`, `origin` | no | As on a billable rate. |
 
-Cost rates are kept in their own sheet (`cost-rates`), never on the person record, so that review rules and code owners can cover them apart from the people list. They are sensitive: anyone who can read the repository can read them. An organisation that must hide them from people who read the timesheet keeps them in a separate repository. Why: [0010](decisions/0010-cost-rates-as-a-dated-history.md).
+Cost rates are a dated history, not one current value per person, because on a real mirror today's single cost rate per person would have costed more than a third of the entries that carry one (37,078 of 106,967) at the wrong rate.
+
+Cost rates are kept in their own sheet (`cost-rates`), never on the person record, so that review rules and code owners can cover them apart from the people list. They are sensitive: anyone who can read the repository can read them. An organisation that must hide them from people who read the timesheet keeps them in a separate repository.
 
 ### The lookup rule
 
@@ -76,7 +78,7 @@ To find the rate that applied on date *D* to time by person *P* on project *J*, 
 
 **Cost rate.** The only group is the person's own: the cost rate is that group's applying record.
 
-**Three outcomes.** A lookup gives exactly **one** rate, **none**, or is **ambiguous**. It is ambiguous when two or more records in the winning group share the latest `starts_on`, which is an error in the data. A tool reports an ambiguous lookup and never picks one of the tied records. Why: [0009](decisions/0009-rate-lookup-rule.md).
+**Three outcomes.** A lookup gives exactly **one** rate, **none**, or is **ambiguous**. It is ambiguous when two or more records in the winning group share the latest `starts_on`, which is an error in the data. A tool reports an ambiguous lookup. Not picking one of the tied records, because that would hide the mistake in the data.
 
 A billable rate prices billable time only. A lookup for a non-billable entry still has an answer, but nothing charges it.
 

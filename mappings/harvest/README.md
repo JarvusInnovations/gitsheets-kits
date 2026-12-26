@@ -248,7 +248,7 @@ Each time entry also carries the cost rate Harvest stamped on it when it was sav
 | `discount_amount` | a negative line, "Discount" | So that subtotal plus tax is the total |
 | `tax_amount` + `tax2_amount` | `tax` | Cents |
 | `amount` | `total` | Cents; `subtotal` is the sum of the lines |
-| `amount` < 0 | `kind = "credit"` | Harvest has no credit-note type: an invoice with a negative total is one. Its lines keep their negative frozen amounts. Harvest records no invoice a credit offsets (its `retainer_id` names a retainer, not an invoice), so `credits` is never set. Why: [0008](../../specs/decisions/0008-credit-notes-use-kind-not-sign.md). |
+| `amount` < 0 | `kind = "credit"` | Harvest has no credit-note type: an invoice with a negative total is one. Its lines keep their negative frozen amounts. Harvest records no invoice a credit offsets (its `retainer_id` names a retainer, not an invoice), so `credits` is never set. |
 | `state` | `status`; `x_harvest.state` | `draft` stays `draft`; `open`, `paid` and `closed` were issued, so they are `sent`. Paid is derived in the ledger, so `paid_date` goes to `x_harvest.paid_on`. |
 | `subject`, `purchase_order`, `payment_term`, `retainer_id`, `estimate_id`, timestamps | `x_harvest.*` | |
 | the PDF | attachment `invoice.pdf` | With `load.sh --pdfs <mirror-repo>` |
