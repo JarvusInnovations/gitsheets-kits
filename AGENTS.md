@@ -42,6 +42,9 @@ Query the DAG: `.agents/skills/specops/scripts/specops next` (what to work on ne
 
 ## Checks
 
-`scripts/validate.sh`, `tests/test_markdown_sheet.sh` and
-`mappings/harvest/tests/test_reimport.sh` must pass; CI runs them on every pull request.
+`scripts/validate.sh`, `tests/test_markdown_sheet.sh`,
+`mappings/harvest/tests/test_reimport.sh`, `tests/test_sync_lib.py` (the sync module
+library, and every module manifest against `sync/module.schema.json`) and
+`tests/test_sync_modules.sh` (the sync runner, offline) must pass; CI runs them on every
+pull request.
 They need Python 3.11+, `jq`, and `gitsheets` and `gitsheets-axi` 2.21 or later on `PATH`.

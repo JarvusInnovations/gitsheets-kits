@@ -2,6 +2,38 @@
 
 This folder maps a [Harvest](https://help.getharvest.com/api-v2/) account's data into the Timesheet (with each person's cost rates and each billed entry's rate), ledger Customer, Invoice and Payment contracts. It copies the rates Harvest is configured with today, on active projects, as a starting price list, and derives no rates from the stamps on entries. It carries what Harvest recorded as recorded, and matches nothing on the side (see `specs/principles.md`).
 
+## The sync module
+
+This folder is a sync module (`specs/sync-modules.md`): `module.toml` declares it a `pull` module with hand-written thin contracts (Harvest publishes no schema for its records) and an incremental mirror whose watermark is the `export-runs` sheet, and names its credentials, `HARVEST_ACCESS_TOKEN` and `HARVEST_ACCOUNT_ID`. Its commands are `sync.sh` (mirror), `validate-mirror.sh` (validate) and `map.sh` (map), so the runner runs it like any module:
+
+```console
+$ python3 -I sync/run.py status harvest
+$ python3 -I sync/run.py mirror harvest <workspace> --branch mirror/harvest
+$ python3 -I sync/run.py reconcile harvest <workspace> --source harvest --mirror mirror/harvest
+$ python3 -I sync/run.py check <workspace>
+```
+
+`sync.sh` takes its paging, stub mode, reshaping, watermark, upserts and run record from the shared library, `sync/synclib.sh`. `map.sh` runs `harvest_to_timesheet.py` in the module calling convention, with `--existing` as both the timesheet and the ledger.
+
+It consumes `users` (claimed by `people`), `clients` (by `clients` and by `customers`), `projects`, `tasks`, `time-entries`, `invoices`, `invoice-payments` (by `payments`) and `user-cost-rates` (by `people`, through each cost-rate item's `origin`). Every record of those sheets maps to exactly one record of each, or is listed in `skipped.jsonl` with its reason: a skipped time entry's reason (below, *Entries that are not mapped*), `invoice_without_lines`, `payment_invoice_not_mapped`, `payment_invoice_missing`, `cost_rate_without_account_currency` or `cost_rate_person_missing`.
+
+Its references keep the spelling its `origin` values have always had, `harvest:<resource>/<id>`. The runner reads that spelling through each mirror sheet's `resource` in the manifest, so `harvest:invoices/9001/payments/8101` is the same reference as `harvest:invoice-payments:8101`.
+
+### Two layouts
+
+- **The mirror in a repository of its own** (as a live workspace has it today): `sync.sh <mirror-repo> --branch <name>` keeps it up to date, `harvest_to_timesheet.py` maps it, and `load.sh` loads the records into separate timesheet and ledger repositories. Nothing about this changes.
+- **The mirror in the workspace**: a mirror line, conventionally on the branch `mirror/harvest` of the workspace's own repository, reconciled onto a working branch (conventionally `data`) that holds both the timesheet's and the ledger's sheets. Start a new one with `python3 -I sync/run.py init-mirror harvest <workspace>`, which commits the sheet configs in `tests/fixture/.gitsheets/` as the mirror's first commit.
+
+### Moving to a mirror in the workspace
+
+To move a workspace whose mirror is a repository of its own (not run here on anything real):
+
+1. **Bring the mirror's history into the workspace's repository.** In the workspace: `git fetch <mirror-repo> <mirror-branch>:mirror/harvest`. The history comes with it, `export-runs` included, so the next sync continues from the same watermark.
+2. **Have one working branch with both kits' sheets.** The working branch needs the sheet configs of every sheet the module produces: the timesheet's `people`, `clients`, `projects`, `tasks`, `rates` and `time-entries`, and the ledger's `customers`, `invoices` and `payments`, with their contracts. A workspace whose timesheet and ledger are separate repositories brings them onto one branch first.
+3. **Reconcile:** `python3 -I sync/run.py reconcile harvest <workspace> --source harvest --mirror mirror/harvest`. Every record whose `origin` is already on the branch keeps its id, so nothing is renamed or duplicated. The reconcile commit takes the mirror commit as its second parent and writes `.gitsheets/sources/harvest.toml`, pinning it.
+4. **Check:** `python3 -I sync/run.py check <workspace>`. Lineage, references and claims must all pass. A reference to a record the mirror no longer has (Harvest's lists never report deletions, so this is rare) is named here and fixed by hand.
+5. **From then on,** mirror to the workspace and reconcile: `python3 -I sync/run.py mirror harvest <workspace> --branch mirror/harvest`, then step 3 again. The old mirror repository can be archived.
+
 ## Mirror, validate, map
 
 Harvest's own record format is itself a contract. The work happens in three steps:
@@ -63,13 +95,13 @@ $ mappings/harvest/sync.sh <mirror-repo> --branch <name> --reconcile <sheet> [--
 - **Loading.** Each sheet is one `gitsheets-axi upsert --branch <name>` by vendor id: one commit, or none when nothing changed. A record whose path moved (an edited `spent_date`) has its old file removed in a second commit for that sheet. Then `validate-mirror.sh` checks the branch; if it no longer validates, the run exits 1 and writes no run record, so the next run fetches the same window again. Otherwise the run record is committed. A run that changed nothing commits only its run record, which is the watermark.
 - **Deletions are never guessed.** Harvest's list endpoints do not report deleted records, so a sync never deletes. `--reconcile` does not cover payments or cost rates. `--reconcile <sheet>` lists every id Harvest returns for the sheet, in a window for the dated sheets (time entries and expenses by `spent_date`, invoices and estimates by `issue_date`, with `--from` and `--to`), and reports the mirror's records in the same window that Harvest no longer returns. It writes nothing and exits 1 when it finds any.
 - **`--dry-run`** fetches (GET only) and prints per sheet how many records were fetched and how many an upsert would change or move. It writes nothing.
-- **Testing without the network.** `HARVEST_SYNC_STUB=<dir>` answers each request from `<dir>/<resource>/page-<n>.json` (for a child list, `<dir>/invoices/<id>/payments/` or `<dir>/users/<id>/cost_rates/`), or with the status in `page-<n>.status`. `tests/test_harvest_sync.sh` builds those pages from the fixture and proves pagination, flattening, idempotence, the watermark, the child lists, an in-place update, a move, dry run, failure on a bad status and reconcile.
+- **Testing without the network** (the shared library's stub mode). `HARVEST_SYNC_STUB=<dir>` answers each request from `<dir>/<resource>/page-<n>.json` (for a child list, `<dir>/invoices/<id>/payments/` or `<dir>/users/<id>/cost_rates/`), or with the status in `page-<n>.status`. `tests/test_harvest_sync.sh` builds those pages from the fixture and proves pagination, flattening, idempotence, the watermark, the child lists, an in-place update, a move, dry run, failure on a bad status and reconcile.
 
 The mirror needs an `export-runs` sheet config; `tests/fixture/.gitsheets/export-runs.toml` is one.
 
 ## The mapping scripts
 
-- `harvest_to_timesheet.py` validates a mirror with `validate-mirror.sh`, then reads it at one branch (default `HEAD`) from git objects, never the working tree, and writes one JSON Lines file per sheet (people, clients, projects, tasks, time entries, customers, invoices, payments), plus `report.json` with counts. A mirror that does not validate is refused: it exits non-zero and writes nothing. Its `build()` does the mapping in memory and returns the records and report, for checks that must not write records anywhere.
+- `harvest_to_timesheet.py` validates a mirror with `validate-mirror.sh`, then reads it at one branch (default `HEAD`) from git objects, never the working tree, and writes one JSON Lines file per sheet (people, clients, projects, tasks, time entries, customers, invoices, payments), plus `report.json` with counts and `skipped.jsonl`, one line for each consumed mirror record it left out, with the reason. A mirror that does not validate is refused: it exits non-zero and writes nothing. Its `build()` does the mapping in memory and returns the records and report, for checks that must not write records anywhere.
 - `load.sh` writes those records through gitsheets into a timesheet repository (`<out-dir>/repo`) and a ledger repository (`<out-dir>/ledger`). Every record is checked against the contracts and the references, and the totals are computed.
 - `compare.sh` checks the result against the mirror: entries skipped by reason, and entries and minutes year by year, with the drift that rounding to whole minutes caused.
 - `backtest_invoices.py` compares every mapped invoice with Harvest's own (`--mirror`), and drafts each invoice from the imported time at each entry's billed rate (`--all`, or `--month`) to count how many come out the same. Billed time is never priced from Rate records. With `--mirror` it also reconciles payments: for every Harvest invoice, the mapped payments against what Harvest says was paid (amount less `due_amount`), to the cent, and Harvest's state against the settlement the ledger works out. It prints counts only.
