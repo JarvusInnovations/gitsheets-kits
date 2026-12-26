@@ -5,7 +5,7 @@ Ready-made record formats ("contracts") for [gitsheets](https://www.npmjs.com/pa
 There are two kits:
 
 - **Timesheet**: a small, vendor-neutral format a team can run its time tracking on, with billable rates for pricing it and cost rates, on each person, for what it costs.
-- **Ledger**: the core fields of an invoice, for the one place that keeps every invoice, whoever produced it, and the payments that settle them.
+- **Ledger**: the core fields of an invoice, for the one place that keeps every invoice, whoever produced it, the customers it bills, and the payments that settle them.
 
 > Status: draft. Nothing here is published yet. Version `v1` of each contract may still change until it is released; after release it never changes, and a change becomes `v2`.
 
@@ -15,7 +15,7 @@ There are two kits:
 | --- | --- |
 | `contracts/` | The contracts, one file per kind of record, in the exact form gitsheets stores them. `contracts/harvestapp.com/` holds thin contracts for Harvest's own records. |
 | `timesheet/` | An example timesheet repository: settings, sample records, and monthly and yearly totals. |
-| `ledger/` | An example ledger repository holding one invoice drafted from the timesheet, and the two payments that settle it. |
+| `ledger/` | An example ledger repository holding its customers, one invoice drafted from the timesheet, and the two payments that settle it. |
 | `mappings/harvest/` | How Harvest data maps into these formats: keeping a mirror of Harvest's records up to date, validating it, the scripts that map it, and a back-test. |
 | `scripts/validate.sh` | Checks both examples with gitsheets, and shows that bad records are refused. |
 | `specs/`, `plans/` | What must be true of a contract and its mapping, and the record of each piece of work that built it. |
@@ -30,7 +30,7 @@ A timesheet is made of these records. Each record is one small text file.
 | --- | --- | --- | --- |
 | **Time entry** | One finished block of time one person spent on one day, on one project. | `id`, `person`, `date`, `minutes`, `project` | `task`, `notes`, `billable`, `start`, `end`, `tags`, `corrects`, `origin`; with the billing extension, `billed`, `invoice` and `billed_rate` |
 | **Person** | Someone who records time. | `id`, `name` | `email`, `timezone`, `cost_rates`, `active`, `origin` |
-| **Client** | An organisation the work is for. | `id`, `name` | `active`, `origin` |
+| **Client** | An organisation the work is for. | `id`, `name` | `customer`, `active`, `origin` |
 | **Project** | A body of work time is recorded against. | `id`, `name` | `client`, `code`, `billable`, `starts_on`, `ends_on`, `billing`, `active`, `origin` |
 | **Task** | A kind of work, such as Design or Meetings. | `id`, `name` | `project`, `billable`, `active`, `origin` |
 | **Done through** (optional) | The date up to which one person's time is finished. | `person`, `through` | `updated_at`, `origin` |
@@ -281,7 +281,6 @@ Its settings (`timesheet/.gitsheets/week-approvals.toml`) have their own schema 
 - Which people and tasks are allowed on which project (assignments)
 - Time off (leave). It is a different kind of fact from time worked, and will get its own contract later (person, date range, kind). Until then an organisation may keep logging it to a project of its own, as many trackers have it do.
 - Rounding for billing: store the real minutes, and round when you invoice (`tools/draft_invoices.py --round-up-minutes 30`)
-- Budgets and fixed fees
 
 ## Invoices
 
@@ -291,12 +290,12 @@ An **Invoice** is owned by a ledger, the one place that keeps every invoice and 
 | --- | --- | --- |
 | `id` | yes | Never renamed. Ledger transactions settle the invoice by this id. |
 | `number` | once sent | The number the customer sees. May equal `id`. |
-| `customer` | yes | The id of a customer record in the ledger. |
+| `customer` | yes | The id of a customer record in the ledger (*Customers*, below). |
 | `status` | yes | `draft` (submitted, may change), `sent` (issued, frozen) or `void` (cancelled, kept, counts nowhere). |
 | `issued_on`, `due_on` | once sent | Dates, `YYYY-MM-DD`. |
-| `sent_on`, `period`, `project`, `notes`, `origin` | no | When it was sent; the days it covers (`start`, `end`); the project; text for the customer; where it came from. |
+| `sent_on`, `period`, `project`, `notes`, `origin` | no | When it was sent; the days it covers (`start`, `end`); the project, as a timesheet project id (meaningful only where a timesheet is present); text for the customer; where it came from. |
 | `currency` | yes | `USD`, `EUR`, and so on. Every amount on the invoice is in it. |
-| `lines` | yes | At least one line: `description` and `amount`, with `quantity`, `unit`, `unit_amount`, `period`, `project`, `time_entries` (the ids it bills) and `refs` (other things it bills) when they apply. |
+| `lines` | yes | At least one line: `description` and `amount`, with `quantity`, `unit`, `unit_amount`, `period`, `project` (a timesheet project id, meaningful only where a timesheet is present), `time_entries` (the ids it bills) and `refs` (other things it bills) when they apply. |
 | `subtotal`, `tax`, `total` | yes | Whole cents. `total` is subtotal plus tax: zero or more on an invoice, zero or less on a credit note. |
 | `kind`, `credits` | no | `invoice` (the default) or `credit`, for a credit note; on a credit note, the id of the invoice it offsets, when it offsets one. |
 
@@ -329,6 +328,39 @@ $ python3 -I tools/draft_invoices.py timesheet/ --from 2027-01-01 --to 2027-01-3
 ```
 
 The invoice in `ledger/` was made this way from the sample entries and rates, before it was accepted, and `scripts/validate.sh` checks that it still matches.
+
+## Customers
+
+A **Customer** is who an invoice bills, kept in the ledger's `customers` sheet:
+
+```toml
+# customers/acme.toml
+currency = "USD"
+id = "acme"
+name = "Acme Corporation"
+payment_terms_days = 30
+
+[billing_address]
+country = "US"
+lines = ["100 Example Street", "Suite 4"]
+locality = "Springfield"
+postal_code = "19000"
+region = "PA"
+
+[billing_contact]
+email = "ap@example.org"
+name = "Accounts Payable"
+```
+
+| Field | Must have | What it is |
+| --- | --- | --- |
+| `id`, `name` | yes | Never renamed; the name printed on the invoice. |
+| `active`, `notes`, `origin` | no | Archived or not; text for people; where it came from. |
+| `billing_address` | no | `lines` (required in it), `locality`, `region`, `postal_code`, `country` (two capital letters). |
+| `billing_contact` | no | `name` and `email` of who receives invoices. |
+| `payment_terms_days`, `currency` | no | Days from issue to due; the default currency. |
+
+**Which customer is billed for a client's work.** A timesheet client may name its customer in `customer`. Without it, the client is billed as the customer with its own id, so a ledger made beside a timesheet needs nothing extra. The field means something only where a ledger is present: a timesheet never needs one. `tools/draft_invoices.py` drafts for the resolved customer, and `tools/check_billing.py` reports a client whose customer, or an invoice whose `customer`, the ledger does not have. The rules are in `specs/customers.md`.
 
 ## Payments
 
@@ -401,6 +433,7 @@ To start your own timesheet, copy `timesheet/.gitsheets/` into a new git reposit
 | Time entry billing (extension) | `gitsheets.io/timesheet/time-entry-billing/v1` |
 | Invoice | `gitsheets.io/ledger/invoice/v1` |
 | Payment | `gitsheets.io/ledger/payment/v1` |
+| Customer | `gitsheets.io/ledger/customer/v1` |
 
 Each is stored at `contracts/<name>.toml`.
 

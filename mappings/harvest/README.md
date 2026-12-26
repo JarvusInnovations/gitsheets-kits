@@ -1,6 +1,6 @@
 # Harvest to Timesheet, Invoice and Payment
 
-This folder maps a [Harvest](https://help.getharvest.com/api-v2/) account's data into the Timesheet (with each person's cost rates and each billed entry's rate), ledger Invoice and Payment contracts. It copies the rates Harvest is configured with today, on active projects, as a starting price list, and derives no rates from the stamps on entries. It carries what Harvest recorded as recorded, and matches nothing on the side (see `specs/principles.md`).
+This folder maps a [Harvest](https://help.getharvest.com/api-v2/) account's data into the Timesheet (with each person's cost rates and each billed entry's rate), ledger Customer, Invoice and Payment contracts. It copies the rates Harvest is configured with today, on active projects, as a starting price list, and derives no rates from the stamps on entries. It carries what Harvest recorded as recorded, and matches nothing on the side (see `specs/principles.md`).
 
 ## Mirror, validate, map
 
@@ -193,8 +193,9 @@ The `origin` path is Harvest's own API resource name, so `harvest:time_entries/1
 | user `timezone` | person `timezone` | Rails zone name to IANA. An unknown name is left out and kept in `x_harvest.timezone`. |
 | user `is_contractor`, `weekly_capacity` | `x_harvest.is_contractor`, `x_harvest.weekly_capacity_seconds` | Extension (Harvest keeps capacity in seconds) |
 | user `default_hourly_rate`, `cost_rate`, roles, permissions, avatar, calendar, telephone | (dropped) | Today's values only, and app settings. Cost rates come from the dated history instead (below). |
-| client `name`, `is_active` | client `name`, `active`; also a ledger `customers` record | |
-| client `currency`, `address` | `x_harvest.currency`, `x_harvest.address` | Extension |
+| client `name`, `is_active` | client `name`, `active`; also a ledger customer with the same key, `name` and `active` | The client names no `customer`: it is billed as the customer with its own id |
+| client `currency` | client `x_harvest.currency`; customer `currency` | |
+| client `address` | `x_harvest.address`, on the client and the customer | Harvest keeps one free-text field; splitting it into the customer's `billing_address` would be parsing, not copying |
 | project `name`, `code`, `is_active`, `starts_on`, `ends_on`, `is_billable` | `name`, `code`, `active`, `starts_on`, `ends_on`, `billable` | |
 | project `client_id` | project `client` | The client key |
 | project `bill_by`, `is_fixed_fee`, `fee`, `budget_by`, `budget`, `cost_budget`, `budget_is_monthly` | `billing` | See *Project billing* below |

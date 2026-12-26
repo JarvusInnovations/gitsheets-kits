@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Author the contract documents (Timesheet v1, Rate v1, Invoice and Payment v1) as interchange JSON.
+"""Author the contract documents (Timesheet v1, Rate v1, Invoice, Payment and Customer v1) as interchange JSON.
 
 Run: python3 -I tools/build-contracts.py <outdir>   (or tools/vendor-contracts.sh)
 Each document is then adopted with `gitsheets contracts adopt`, which renders
@@ -214,6 +214,9 @@ client = doc(
     {
         'id': key('Stable, human-readable identifier (acme).'),
         'name': {'type': 'string', 'minLength': 1, 'description': 'Name to show.'},
+        'customer': key('The ledger customer billed for this client\'s work: the id of a customer record '
+                        '(gitsheets.io/ledger/customer/v1). Absent: the customer with the same id as the client. '
+                        'Meaningful only where a ledger is present; a timesheet does not need one.'),
         'active': active(),
         'origin': origin(),
     },
@@ -351,7 +354,8 @@ invoice_line = {
         'unit_amount': minor('The charge for one unit. On a line that lists time_entries, the rate every one of them was billed at.'),
         'amount': minor('The line total, and the amount that counts: normally quantity times unit_amount, rounded half up to a whole minor unit. Negative for a deduction shown on the invoice, such as a discount or a prepayment drawn down.'),
         'period': period('The days this line covers, when they differ from the invoice period.'),
-        'project': key('The project this line bills, when there is one.'),
+        'project': key('The project this line bills, when there is one: the id of a timesheet project '
+                       '(gitsheets.io/timesheet/project/v1), meaningful only where a timesheet is present.'),
         'time_entries': {'type': 'array', 'uniqueItems': True, 'items': {'type': 'string', 'pattern': KEY},
                          'description': ('The time entries this line bills, by id (gitsheets.io/timesheet/time-entry/v1): the '
                                          'lineage a producer records at billing time, when it knows which entries make up '
@@ -376,8 +380,9 @@ invoice = doc(
     {
         'id': key('Stable identifier, never renamed. Ledger transactions settle the invoice by this id.'),
         'number': {'type': 'string', 'minLength': 1, 'description': 'The invoice number the customer sees. Required once sent. May equal id.'},
-        'customer': key('Who is billed: the id of a customer record in the ledger.'),
-        'project': key('The project the invoice is for, when it is for one.'),
+        'customer': key('Who is billed: the id of a customer record in the ledger (gitsheets.io/ledger/customer/v1).'),
+        'project': key('The project the invoice is for, when it is for one: the id of a timesheet project '
+                       '(gitsheets.io/timesheet/project/v1), meaningful only where a timesheet is present.'),
         'status': {'type': 'string', 'enum': ['draft', 'sent', 'void'],
                    'description': ('draft: submitted, not yet issued; may change. sent: issued to the customer; '
                                    'frozen. void: cancelled after issue; kept, and counts nowhere.')},
@@ -416,6 +421,45 @@ invoice = doc(
     host=LEDGER,
 )
 
+customer = doc(
+    'customer', 'Customer',
+    ('Who an invoice bills (gitsheets.io/ledger/invoice/v1 names it in customer), with the billing details an '
+     'invoice needs. A timesheet client (gitsheets.io/timesheet/client/v1) may name the customer billed for its '
+     'work; one that does not is billed as the customer with its own id.' + EXT),
+    ['id', 'name'],
+    {
+        'id': key('Stable identifier, never renamed. Invoices name the customer by it.'),
+        'name': {'type': 'string', 'minLength': 1, 'description': 'Name to show and to print on an invoice.'},
+        'active': active(),
+        'billing_address': {
+            'type': 'object', 'required': ['lines'],
+            'description': 'Where invoices are addressed.',
+            'properties': {
+                'lines': {'type': 'array', 'minItems': 1, 'items': {'type': 'string', 'minLength': 1},
+                          'description': 'Street lines, in order.'},
+                'locality': {'type': 'string', 'minLength': 1, 'description': 'City or town.'},
+                'region': {'type': 'string', 'minLength': 1, 'description': 'State, province or region.'},
+                'postal_code': {'type': 'string', 'minLength': 1, 'description': 'Postal or ZIP code.'},
+                'country': {'type': 'string', 'pattern': '^[A-Z]{2}$', 'description': 'ISO 3166-1 alpha-2 code in capitals (US).'},
+            },
+        },
+        'billing_contact': {
+            'type': 'object', 'minProperties': 1,
+            'description': 'Who receives invoices.',
+            'properties': {
+                'name': {'type': 'string', 'minLength': 1, 'description': 'Their name.'},
+                'email': {'type': 'string', 'format': 'email', 'description': 'Where invoices are sent.'},
+            },
+        },
+        'payment_terms_days': {'type': 'integer', 'minimum': 0,
+                               'description': 'Days from issue to due date. A producer may use it to set due_on.'},
+        'currency': currency('The currency the customer is invoiced in by default: an ISO 4217 code in capitals (USD).'),
+        'notes': {'type': 'string', 'description': 'Text for people.'},
+        'origin': origin(),
+    },
+    host=LEDGER,
+)
+
 payment = doc(
     'payment', 'Payment',
     ('Money received against one invoice, or paid back on a credit note: the ledger transaction that settles an '
@@ -449,7 +493,7 @@ out = sys.argv[1]
 os.makedirs(out, exist_ok=True)
 for n, d in [('time-entry', time_entry), ('person', person), ('client', client), ('project', project),
              ('task', task), ('done-through', done_through), ('rate', rate), ('invoice', invoice),
-             ('time-entry-billing', time_entry_billing), ('payment', payment)]:
+             ('time-entry-billing', time_entry_billing), ('payment', payment), ('customer', customer)]:
     with open(os.path.join(out, f'{n}.v1.json'), 'w') as fh:
         json.dump(d, fh, indent=2, sort_keys=True)
         fh.write('\n')

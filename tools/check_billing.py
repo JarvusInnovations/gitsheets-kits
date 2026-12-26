@@ -18,7 +18,10 @@ at a time; this checks the two sides against each other:
    up (entries billed at different rates go on separate lines);
 6. an entry that carries billed_rate and is listed on an invoice line (void
    invoices count nowhere) has that line's rate: its unit_amount, in the
-   invoice's currency.
+   invoice's currency;
+7. every client's resolved customer (its customer field, or its own id)
+   exists in the ledger (specs/customers.md);
+8. every invoice's customer exists in the ledger.
 
 The reverse of 2 is not required: lineage is optional, so an entry may name
 an invoice whose lines list no entries (an import from a system that records
@@ -49,6 +52,13 @@ def check(timesheet, ledger):
     invoices = read_records(ledger, 'invoices')
     inv_ids = {r['id'] for r in invoices}
     problems = collections.defaultdict(set)
+    customers = {c['id'] for c in read_records(ledger, 'customers')}
+    for c in read_records(timesheet, 'clients'):
+        if (c.get('customer') or c['id']) not in customers:
+            problems["a client whose customer the ledger does not have"].add(c['id'])
+    for inv in invoices:
+        if inv.get('customer') not in customers:
+            problems['an invoice whose customer the ledger does not have'].add(inv['id'])
     listed_on = collections.defaultdict(set)
     listed = 0
     for inv in invoices:

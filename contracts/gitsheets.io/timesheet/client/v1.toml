@@ -9,6 +9,13 @@ type = "object"
 description = "False when the record is archived and should not be offered for new time. Absent means active."
 type = "boolean"
 
+[properties.customer]
+description = "The ledger customer billed for this client's work: the id of a customer record (gitsheets.io/ledger/customer/v1). Absent: the customer with the same id as the client. Meaningful only where a ledger is present; a timesheet does not need one."
+maxLength = 128
+minLength = 1
+pattern = "^[a-z0-9]+(-[a-z0-9]+)*$"
+type = "string"
+
 [properties.id]
 description = "Stable, human-readable identifier (acme)."
 maxLength = 128

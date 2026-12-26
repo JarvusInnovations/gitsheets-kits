@@ -55,7 +55,7 @@ from decimal import Decimal, ROUND_HALF_UP
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..', '..', 'tools'))
 sys.path.insert(0, HERE)
-from draft_invoices import GROUPS, build_invoices, load_timesheet, names_of, read_records  # noqa: E402
+from draft_invoices import GROUPS, build_invoices, customer_of_project, load_timesheet, names_of, read_records  # noqa: E402
 from rates import BilledRates  # noqa: E402
 from check_payments import settlement  # noqa: E402
 from harvest_to_timesheet import Mirror, MirrorError  # noqa: E402
@@ -177,7 +177,7 @@ def priced(ts, entries):
     """(customer, entry, rate) for the billable entries among these: billed
     time at its billed rate (BilledRates), time not yet billed from Rate
     records. Entries with no customer or no rate are left out."""
-    client_of = {p['id']: p.get('client') for p in ts['projects']}
+    client_of = customer_of_project(ts)
     out = []
     for e in entries:
         if not e.get('billable') or not client_of.get(e.get('project')):

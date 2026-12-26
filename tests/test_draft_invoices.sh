@@ -33,5 +33,12 @@ sed -i '/^\[billing/,$d' "$work/ts/projects/acme-support.toml"
 run
 check "a project with no billing stated is drafted as hourly" "[ \"\$(jq '.lines | length' '$work/out')\" = 2 ]"
 
+reset
+printf 'customer = "acme-holdings"\n' >> "$work/ts/clients/acme.toml"
+python3 -I "$here/tools/draft_invoices.py" "$work/ts" --from 2027-02-01 --to 2027-02-28 --customer acme-holdings > "$work/out" 2> "$work/err"
+check "a client's customer field decides who is billed" "[ \"\$(jq -r .customer '$work/out')\" = acme-holdings ] && [ \"\$(jq '.lines | length' '$work/out')\" = 2 ]"
+run
+check "and its own id then bills nothing" "[ ! -s '$work/out' ]"
+
 if [ "$fail" -eq 0 ]; then echo "== all tests passed"; else echo "== FAILED"; fi
 exit "$fail"
