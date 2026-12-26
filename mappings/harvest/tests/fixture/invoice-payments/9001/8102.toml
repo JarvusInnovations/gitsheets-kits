@@ -1,0 +1,11 @@
+id = 8102
+invoice_id = 9001
+amount = 68.75
+paid_at = "2026-04-20T00:00:00Z"
+paid_date = "2026-04-20"
+recorded_by = "Ana Lima"
+transaction_id = "txn-example-0001"
+payment_gateway_id = 9
+payment_gateway_name = "Example Pay"
+created_at = "2026-04-20T14:00:00Z"
+updated_at = "2026-04-20T14:00:00Z"

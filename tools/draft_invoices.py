@@ -17,7 +17,8 @@ What goes on a draft:
   (unless --include-billed). Correcting entries (negative minutes) are
   included and net out inside their line.
 - Each entry is priced with the rate the Rate contract's resolution order
-  picks for it. An entry with no rate is left off and reported.
+  picks for it (tools/rates.py). An entry with no rate, or whose rate is
+  ambiguous, is left off and reported.
 - Entries are grouped into lines by --group: project, project-task (the
   default), person, entry (one line per entry) or all (one line). Entries
   in one group with different rates make one line per rate.
@@ -41,15 +42,10 @@ import sys
 import tomllib
 from decimal import Decimal, ROUND_HALF_UP
 
-GROUPS = ('project', 'project-task', 'person', 'entry', 'all')
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from rates import Rates  # noqa: E402  (the lookup rule lives in tools/rates.py)
 
-# The Rate contract's resolution order: most specific scope first.
-SCOPE_ORDER = (
-    ('project', 'task', 'person'),
-    ('project', 'task'), ('project', 'person'), ('task', 'person'),
-    ('project',), ('task',), ('person',),
-    (),
-)
+GROUPS = ('project', 'project-task', 'person', 'entry', 'all')
 
 
 def sheet_config(repo, sheet):
@@ -101,38 +97,6 @@ def read_records(repo, sheet):
             with open(p, encoding='utf-8', newline='') as fh:
                 out.append(parse_markdown(fh.read(), fmt['body']))
     return out
-
-
-class Rates:
-    """Rate records indexed for the contract's resolution order."""
-
-    def __init__(self, rates):
-        self.by_scope = collections.defaultdict(list)
-        self.conflicts = 0
-        for r in rates:
-            scope = tuple(f for f in ('project', 'task', 'person') if f in r)
-            key = (scope, tuple(r[f] for f in scope))
-            self.by_scope[key].append(r)
-        for key, rs in self.by_scope.items():
-            rs.sort(key=lambda r: (r.get('starts_on', ''), r['id']))
-            starts = [r.get('starts_on', '') for r in rs]
-            self.conflicts += len(starts) - len(set(starts))
-
-    def resolve(self, entry):
-        """The rate record that prices this entry, or None."""
-        for scope in SCOPE_ORDER:
-            if any(f not in entry for f in scope):
-                continue
-            rs = self.by_scope.get((scope, tuple(entry[f] for f in scope)))
-            if not rs:
-                continue
-            current = None
-            for r in rs:  # sorted by starts_on: keep the latest that has begun
-                if r.get('starts_on', '') <= entry['date']:
-                    current = r
-            if current and current.get('ends_on', '9999-12-31') >= entry['date']:
-                return current
-        return None
 
 
 def half_up(value, exp='1'):
@@ -204,9 +168,9 @@ def draft(ts, date_from, date_to, customer=None, group='project-task', round_up_
             continue
         if customer and client != customer:
             continue
-        r = rates.resolve(e)
+        outcome, r = rates.lookup(e)
         if not r:
-            skipped['no_rate'] += 1
+            skipped['ambiguous_rate' if outcome == 'ambiguous' else 'no_rate'] += 1
             continue
         rate_of[r['id']] = r
         buckets[client][r['currency']][(group_key(group, e), r['id'])].append(e)

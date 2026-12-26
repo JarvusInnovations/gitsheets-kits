@@ -1,0 +1,58 @@
+"$id" = "https://gitsheets.io/ledger/payment/v1"
+"$schema" = "http://json-schema.org/draft-07/schema#"
+description = "Money received against one invoice, or paid back on a credit note: the ledger transaction that settles an invoice (gitsheets.io/ledger/invoice/v1). Whether an invoice is paid is derived from its payments, never stored on it: for a sent invoice, paid is the sum of its payments' amounts and the balance is its total less paid; it is settled when the balance is zero, outstanding when the balance has the same sign as the total, and overpaid when it has the opposite sign. Rules a tool enforces, beyond this schema: the invoice exists; the payment's currency equals the invoice's; no payment applies to a draft or void invoice. A payment split across several invoices is one payment record per invoice. A write-off is not a payment. Fields not defined here are allowed; name your own with an x_ prefix (x_<namespace>_<name>, or a table x_<namespace>) so a later contract version can never collide with them."
+required = ["id", "invoice", "amount", "currency", "paid_on", "recorded_at"]
+title = "Payment"
+type = "object"
+
+[properties.amount]
+description = "The amount paid. Positive for money received; negative for money paid back on a credit note; zero is allowed, as imported histories contain it. Integer minor units of the currency (cents for USD: 1250 is 12.50)."
+type = "integer"
+
+[properties.currency]
+description = "ISO 4217 currency code in capitals (USD, EUR). Every amount on the record is in this currency."
+pattern = "^[A-Z]{3}$"
+type = "string"
+
+[properties.id]
+description = "Stable identifier, never renamed."
+maxLength = 128
+minLength = 1
+pattern = "^[a-z0-9]+(-[a-z0-9]+)*$"
+type = "string"
+
+[properties.invoice]
+description = "The invoice this payment applies to: the id of an invoice record."
+maxLength = 128
+minLength = 1
+pattern = "^[a-z0-9]+(-[a-z0-9]+)*$"
+type = "string"
+
+[properties.method]
+description = "How it was paid, in the payer's or processor's words: check, ACH, card, a gateway's name. Optional."
+minLength = 1
+type = "string"
+
+[properties.notes]
+description = "Text for people."
+type = "string"
+
+[properties.origin]
+description = "Where this record came from, when it was created in another system: <system>:<that system's id>, for example harvest:time_entries/123 or toggl:time_entries/456. The part before the first colon names the system in lowercase; the rest is opaque to this contract. Leave it out for records created here. Importers use it to find a record again on re-import."
+pattern = '^[a-z][a-z0-9+.-]*:[^\s]+$'
+type = "string"
+
+[properties.paid_on]
+description = "The day the money was received (or paid back), YYYY-MM-DD."
+format = "date"
+type = "string"
+
+[properties.recorded_at]
+description = "When the payment was recorded, RFC 3339 with offset."
+format = "date-time"
+type = "string"
+
+[properties.reference]
+description = "An outside reference for the payment: the processor's transaction id, a check number. Optional."
+minLength = 1
+type = "string"

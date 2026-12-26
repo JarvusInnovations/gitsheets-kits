@@ -16,6 +16,16 @@
 #   GET /v2/users  /v2/clients  /v2/projects  /v2/tasks
 #   GET /v2/time_entries  /v2/invoices  /v2/expenses  /v2/estimates
 #
+# Then two child resources, listed per parent with no updated_since, every page:
+#
+#   GET /v2/invoices/{id}/payments    for every invoice this run fetched
+#   GET /v2/users/{id}/cost_rates     for every user the mirror holds or this run fetched
+#
+# A payment changes its invoice's due_amount, so the invoice comes back in the
+# same run. A cost-rate change may not touch its user, so every user's cost
+# rates are asked for on every run. Each child record gets its parent's id
+# (invoice_id, user_id), and cost rates their user's slug (user_slug).
+#
 # Any status other than 200 stops the run with the resource and the status,
 # and nothing is written: every list is fetched before anything is loaded.
 #
@@ -45,7 +55,7 @@
 # record is the watermark and the audit trail.
 #
 # Deletions. Harvest's list endpoints never report deleted records, so a sync
-# never deletes. --reconcile <sheet> lists every id Harvest returns for the
+# never deletes. --reconcile does not cover the child sheets. --reconcile <sheet> lists every id Harvest returns for the
 # sheet (in a window, for the dated sheets: time-entries and expenses by
 # spent_date, invoices and estimates by issue_date, with --from and --to) and
 # reports the ids the mirror holds in the same window that Harvest no longer
@@ -58,7 +68,8 @@
 # Testing without the network: HARVEST_SYNC_STUB=<dir> answers each request
 # from <dir>/<resource>/page-<n>.json (n from the URL's page parameter,
 # default 1) with status 200, or the status in <dir>/<resource>/page-<n>.status;
-# a missing page is a 404. HARVEST_SYNC_STUB_LOG=<file> records each URL asked
+# a missing page is a 404 (a child resource's directory is <dir>/invoices/<id>/payments
+# or <dir>/users/<id>/cost_rates). HARVEST_SYNC_STUB_LOG=<file> records each URL asked
 # for. HARVEST_SYNC_CLOCK fixes the run's start time. Credentials are not
 # needed with the stub.
 #
@@ -87,7 +98,7 @@ while [ $# -gt 0 ]; do
     --reconcile) [ $# -ge 2 ] || usage; reconcile=$2; shift 2 ;;
     --from) [ $# -ge 2 ] || usage; from=$2; shift 2 ;;
     --to) [ $# -ge 2 ] || usage; to=$2; shift 2 ;;
-    -h|--help) sed -n '2,70p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,77p' "$0"; exit 0 ;;
     *) usage ;;
   esac
 done
@@ -107,6 +118,9 @@ axi() { (cd "$repo" && $AXI --branch "$branch" "$@"); }
 SHEETS="users:users: clients:clients: projects:projects: tasks:tasks:
 time-entries:time_entries:spent_date invoices:invoices:issue_date
 expenses:expenses:spent_date estimates:estimates:issue_date"
+# Child resources: sheet:parent resource:child path:list key:parent id field
+CHILDREN="invoice-payments:invoices:payments:invoice_payments:invoice_id
+user-cost-rates:users:cost_rates:cost_rates:user_id"
 
 # ------------------------------------------------------------------ HTTP ----
 # http_get <url> <body-file>: prints the status code. GET only.
@@ -127,9 +141,10 @@ http_get() {
         -H 'Accept: application/json' "$url" || echo 000
 }
 
-# fetch_list <resource> <query> <out.ndjson>: every page, one object per line.
+# fetch_list <resource> <query> <out.ndjson> [<list key>]: every page, one
+# object per line. The list key defaults to the resource.
 fetch_list() {
-  local res=$1 query=$2 out=$3 url code total= page=0
+  local res=$1 query=$2 out=$3 key=${4:-$1} url code total= page=0
   url="$API/$res?per_page=2000${query:+&$query}"
   : > "$out"
   while [ -n "$url" ]; do
@@ -139,7 +154,7 @@ fetch_list() {
     code=$(http_get "$url" "$work/body")
     [ "$code" = 200 ] || die "GET /$res (page $page) returned HTTP $code; nothing was written"
     [ -n "$total" ] || total=$(jq -r '.total_entries' "$work/body")
-    jq -c --arg k "$res" '.[$k][]' "$work/body" >> "$out"
+    jq -c --arg k "$key" '.[$k][]' "$work/body" >> "$out"
     url=$(jq -r '.links.next // empty' "$work/body")
     sleep "$PAUSE"
   done
@@ -147,6 +162,19 @@ fetch_list() {
   got=$(($(wc -l < "$out")))
   [ "$got" = "$total" ] || die "$res: fetched $got records but total_entries said $total; nothing was written"
   echo "$total" > "$out.total"
+}
+
+# fetch_children <parent resource> <child path> <list key> <parent id field> <ids file> <out.ndjson>:
+# every child of every parent, each with its parent's id; the total is the sum.
+fetch_children() {
+  local pres=$1 child=$2 key=$3 pkey=$4 ids=$5 out=$6 id sum=0
+  : > "$out"
+  while read -r id; do
+    fetch_list "$pres/$id/$child" "" "$work/child.ndjson" "$key"
+    jq -c --arg pk "$pkey" --argjson pid "$id" '. + {($pk): $pid}' "$work/child.ndjson" >> "$out"
+    sum=$((sum + $(cat "$work/child.ndjson.total")))
+  done < "$ids"
+  echo "$sum" > "$out.total"
 }
 
 # ------------------------------------------------------------- reshaping ----
@@ -171,6 +199,8 @@ path_expr() {
     time-entries)     echo '"\(.user_slug)/\(.spent_date[0:4])/\(.spent_date[5:7])/\(.spent_date[8:10])/\(.id)"' ;;
     expenses)         echo '"\(.spent_date[0:4])/\(.spent_date[5:7])/\(.id)"' ;;
     invoices|estimates) echo '"\(.issue_date[0:4])/\(.id)"' ;;
+    invoice-payments) echo '"\(.invoice_id)/\(.id)"' ;;
+    user-cost-rates)  echo '"\(.user_slug)/\(.id)"' ;;
     *)                echo '"\(.id)"' ;;
   esac
 }
@@ -243,6 +273,9 @@ for s in $SHEETS; do
   [ -n "$(sheet_root "$sn")" ] || die "the mirror has no $sn sheet"
   fetch_list "$res" "$query" "$work/$res.ndjson"
 done
+for c in $CHILDREN; do
+  [ -n "$(sheet_root "${c%%:*}")" ] || die "the mirror has no ${c%%:*} sheet"
+done
 
 # Users: keep the mirror's slugs; new users get first-last, -<id> on a clash.
 axi query users --ndjson-out="$work/users.existing.ndjson" >/dev/null
@@ -256,23 +289,43 @@ jq -s --slurpfile ex "$work/users.existing.ndjson" "$JQ_LIB"'
                     then "\($u.base)-\($u.id)" else $u.base end)))' \
   "$work/users.ndjson" > "$work/slugs.json"
 
+# Child resources: payments of the invoices this run fetched; cost rates of
+# every user the mirror holds or this run fetched.
+jq -r '.id' "$work/invoices.ndjson" | sort -n -u > "$work/invoices.ids"
+jq -r '.id' "$work/users.ndjson" "$work/users.existing.ndjson" | sort -n -u > "$work/users.ids"
+for c in $CHILDREN; do
+  IFS=: read -r sn pres child key pkey <<<"$c"
+  fetch_children "$pres" "$child" "$key" "$pkey" "$work/$pres.ids" "$work/$pres-$child.ndjson"
+done
+
+LOADS=
 for s in $SHEETS; do
   IFS=: read -r sn res _ <<<"$s"
+  LOADS="$LOADS $sn:$res"
   case $sn in
     users)        jq -c --slurpfile m "$work/slugs.json" "$JQ_LIB"'clean | . + {slug: $m[0][.id | tostring]}' ;;
     time-entries) jq -c --slurpfile m "$work/slugs.json" "$JQ_LIB"'clean | . + {user_slug: ($m[0][.user_id | tostring] // "user-\(.user_id)")}' ;;
     *)            jq -c "$JQ_LIB"'clean' ;;
   esac < "$work/$res.ndjson" > "$work/$sn.records"
 done
+for c in $CHILDREN; do
+  IFS=: read -r sn pres child _ _ <<<"$c"
+  LOADS="$LOADS $sn:$pres-$child"
+  case $sn in
+    user-cost-rates) jq -c --slurpfile m "$work/slugs.json" "$JQ_LIB"'clean | . + {user_slug: ($m[0][.user_id | tostring] // "user-\(.user_id)")}' ;;
+    *)               jq -c "$JQ_LIB"'clean' ;;
+  esac < "$work/$pres-$child.ndjson" > "$work/$sn.records"
+done
 
 msg_since=${since:+ (updated since $since)}
 fetched='{}' totals='{}' changed='{}'
-for s in $SHEETS; do
-  IFS=: read -r sn res _ <<<"$s"
+for s in $LOADS; do
+  IFS=: read -r sn res <<<"$s"
+  res=${res/-//}
   file="$work/$sn.records"
   n=$(($(wc -l < "$file")))
   fetched=$(jq -c --arg k "$res" --argjson n "$n" '.[$k] = $n' <<<"$fetched")
-  totals=$(jq -c --arg k "$res" --argjson n "$(cat "$work/$res.ndjson.total")" '.[$k] = $n' <<<"$totals")
+  totals=$(jq -c --arg k "$res" --argjson n "$(cat "$work/${res/\//-}.ndjson.total")" '.[$k] = $n' <<<"$totals")
   # Records whose id is in the mirror at another path: the old file goes.
   existing_paths "$sn" > "$work/paths.json"
   jq -r --slurpfile p "$work/paths.json" "($(path_expr "$sn")) as \$new

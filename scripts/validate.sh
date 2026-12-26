@@ -12,8 +12,9 @@
 #    the sample time entries and rates
 # 6. records that break the rules are refused, with the error shown
 # 7. records that look odd but are allowed are accepted
-# 8. tools/check_done_through.py and its tests; tools/check_billing.py on the
-#    examples, and its tests
+# 8. tools/check_done_through.py and its tests; tools/check_billing.py,
+#    tools/check_payments.py and tools/check_rates.py on the examples, and
+#    their tests
 # 9. the Harvest vendor contracts accept the Harvest fixture, and the mirror
 #    validator tallies broken records (tests/test_harvest_mirror.sh)
 # 10. the Harvest sync against canned API pages, with no network
@@ -116,6 +117,17 @@ refuse $T "project without a name" projects '{"id":"no-name"}' || fail=1
 refuse $T "rate without a currency" rates '{"id":"bad-rate-1","amount":15000}' || fail=1
 refuse $T "rate amount in dollars" rates '{"id":"bad-rate-2","amount":150.5,"currency":"USD"}' || fail=1
 refuse $T "rate currency in lowercase" rates '{"id":"bad-rate-3","amount":15000,"currency":"usd"}' || fail=1
+refuse $T "cost rate without a person" cost-rates '{"id":"bad-cost-1","amount":9000,"currency":"USD"}' || fail=1
+refuse $T "cost rate below zero" cost-rates '{"id":"bad-cost-2","person":"ana","amount":-1,"currency":"USD"}' || fail=1
+refuse $T "cost rate amount in dollars" cost-rates '{"id":"bad-cost-3","person":"ana","amount":90.5,"currency":"USD"}' || fail=1
+refuse $L "payment without a currency" payments \
+  '{"id":"bad-pay-1","invoice":"2027-001","amount":100,"paid_on":"2027-03-02","recorded_at":"2027-03-02T09:00:00Z"}' || fail=1
+refuse $L "payment amount in dollars" payments \
+  '{"id":"bad-pay-2","invoice":"2027-001","amount":1.5,"currency":"USD","paid_on":"2027-03-02","recorded_at":"2027-03-02T09:00:00Z"}' || fail=1
+refuse $L "payment without the day it was paid" payments \
+  '{"id":"bad-pay-3","invoice":"2027-001","amount":100,"currency":"USD","recorded_at":"2027-03-02T09:00:00Z"}' || fail=1
+refuse $L "payment for an invoice that does not exist" payments \
+  '{"id":"bad-pay-4","invoice":"2027-999","amount":100,"currency":"USD","paid_on":"2027-03-02","recorded_at":"2027-03-02T09:00:00Z"}' || fail=1
 refuse $L "sent invoice without a number" invoices \
   '{"id":"bad-inv-1","customer":"acme","status":"sent","issued_on":"2027-02-01","due_on":"2027-03-03","currency":"USD","lines":[{"description":"x","amount":100}],"subtotal":100,"tax":0,"total":100}' || fail=1
 refuse $L "invoice with no lines" invoices \
@@ -158,6 +170,12 @@ accept $L "a credit note: negative line and total, offsetting an invoice" invoic
 accept $L "a credit note standing alone (no credits)" invoices \
   '{"id":"ok-cr-2","customer":"acme","kind":"credit","status":"draft","currency":"USD","lines":[{"description":"Unused prepaid funds returned","amount":-2500}],"subtotal":-2500,"tax":0,"total":-2500}' || fail=1
 
+accept $L "a payment paid back (negative), with no method or reference" payments \
+  '{"id":"ok-pay-1","invoice":"2027-001","amount":-500,"currency":"USD","paid_on":"2027-03-10","recorded_at":"2027-03-10T09:00:00Z","notes":"Overpayment returned"}' || fail=1
+accept $L "a payment of zero" payments \
+  '{"id":"ok-pay-2","invoice":"2027-001","amount":0,"currency":"USD","paid_on":"2027-03-10","recorded_at":"2027-03-10T09:00:00Z"}' || fail=1
+accept $T "a cost rate with no dates (applies always)" cost-rates '{"id":"ok-cost-1","person":"ben","amount":0,"currency":"USD"}' || fail=1
+
 echo "== 8. finished time stays finished"
 "$here/tests/test_check_done_through.sh" | tail -1 | grep -q 'all tests passed' \
   && echo "check_done_through.py: its tests pass" || { echo "FAIL: check_done_through tests"; fail=1; }
@@ -166,6 +184,15 @@ python3 -I "$here/tools/check_billing.py" "$here/timesheet" "$here/ledger" | tai
   && echo "check_billing.py: the examples' invoices and billed time agree" || { echo "FAIL: check_billing on the examples"; fail=1; }
 "$here/tests/test_check_billing.sh" | tail -1 | grep -q 'all tests passed' \
   && echo "check_billing.py: its tests pass" || { echo "FAIL: check_billing tests"; fail=1; }
+
+python3 -I "$here/tools/check_payments.py" "$here/ledger" | tail -1 | grep -qx 'payments: ok' \
+  && echo "check_payments.py: the example's payments agree with its invoices" || { echo "FAIL: check_payments on the example"; fail=1; }
+"$here/tests/test_check_payments.sh" | tail -1 | grep -q 'all tests passed' \
+  && echo "check_payments.py: its tests pass" || { echo "FAIL: check_payments tests"; fail=1; }
+python3 -I "$here/tools/check_rates.py" "$here/timesheet" | tail -1 | grep -qx 'rates: ok' \
+  && echo "check_rates.py: every example entry has one rate and one cost rate" || { echo "FAIL: check_rates on the example"; fail=1; }
+"$here/tests/test_check_rates.sh" | tail -1 | grep -q 'all tests passed' \
+  && echo "check_rates.py: its tests pass" || { echo "FAIL: check_rates tests"; fail=1; }
 
 echo "== 9. the Harvest vendor contracts"
 "$here/tests/test_harvest_mirror.sh" | tail -1 | grep -q 'all tests passed' \

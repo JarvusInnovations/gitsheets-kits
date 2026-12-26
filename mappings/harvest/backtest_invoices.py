@@ -29,6 +29,13 @@ and prints counts and shares only: no names, no amounts.
 
    The fidelity check compares credit notes like any invoice, and counts them.
 
+3. Payments (with --mirror): for every Harvest invoice, the sum of the ledger
+   payments on its ledger invoice against what Harvest says was paid (amount
+   less due_amount), to the cent, with each disagreement counted by kind; the
+   Harvest payments that did not map, by reason; and Harvest's state (paid,
+   open, closed) against the settlement derived from the ledger payments
+   (settled, outstanding, overpaid).
+
    --all classifies every invoice once. --month takes the invoices that bill a
    billable entry dated in the month or whose period overlaps it, and also
    runs the blind test a producer would face: draft each customer's month from
@@ -45,6 +52,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..', '..', 'tools'))
 sys.path.insert(0, HERE)
 from draft_invoices import GROUPS, draft, load_timesheet, read_records  # noqa: E402
+from check_payments import settlement  # noqa: E402
 from harvest_to_timesheet import Mirror, MirrorError  # noqa: E402
 
 ROUNDINGS = (0, 6, 15, 30)
@@ -121,6 +129,42 @@ def fidelity(invoices, mirror):
             c['with_a_mismatch'] += 1
         for k in classes:
             c['mismatch:' + k] += 1
+    return c
+
+
+def payments_fidelity(invoices, payments, vendor_invoices, vendor_payments):
+    """Compare, for every Harvest invoice, the sum of the ledger payments that
+    apply to its ledger invoice with what Harvest says was paid (amount less
+    due_amount), to the cent; and tally Harvest's state against the
+    settlement derived from the ledger payments. Counts only."""
+    c = collections.Counter()
+    mapped = {r['origin']: r for r in invoices.values() if str(r.get('origin', '')).startswith('harvest:invoices/')}
+    paid = collections.defaultdict(int)
+    origins = set()
+    for p in payments:
+        paid[p['invoice']] += p['amount']
+        origins.add(p.get('origin'))
+    c['vendor_payments'] = len(vendor_payments)
+    c['mapped_payments'] = len(payments)
+    for vp in vendor_payments:
+        if f"harvest:invoices/{vp['invoice_id']}/payments/{vp['id']}" not in origins:
+            c['payment_not_mapped:' + ('its invoice did not map' if f"harvest:invoices/{vp['invoice_id']}" not in mapped
+                                       else 'other')] += 1
+    for v in vendor_invoices:
+        c['vendor_invoices'] += 1
+        r = mapped.get(f"harvest:invoices/{v['id']}")
+        if r is None:
+            c['invoice_not_mapped'] += 1
+            continue
+        c['compared'] += 1
+        want = cents(v['amount'])[0] - cents(v['due_amount'])[0]
+        got = paid.get(r['id'], 0)
+        if got == want:
+            c['paid_amount_agrees_to_the_cent'] += 1
+        else:
+            c['disagrees:' + ('mapped payments short of what Harvest says was paid' if abs(got) < abs(want)
+                              else 'mapped payments more than what Harvest says was paid')] += 1
+        c[f"state:{v['state']} -> {settlement(r['total'], got) if r['status'] == 'sent' else r['status']}"] += 1
     return c
 
 
@@ -228,6 +272,19 @@ def print_drafting(label, c, variant_hits, blind=True):
               + ', '.join(f'up to {r}m {c[f"blind_round_up_{r}m_customer_total_matches"]}' for r in ROUNDINGS))
 
 
+def print_payments(c):
+    print(f'== payments: {c["mapped_payments"]} of {c["vendor_payments"]} Harvest payments mapped; '
+          f'{c["compared"]} mapped invoices compared ({c["vendor_invoices"]} in the mirror)')
+    print(f'  paid amount agrees to the cent:    {pct(c["paid_amount_agrees_to_the_cent"], c["compared"])}')
+    for k, v in sorted(c.items()):
+        if k.startswith(('disagrees:', 'payment_not_mapped:')):
+            print(f'    {k}: {v}')
+    print('  Harvest state -> settlement derived from the ledger payments:')
+    for k, v in sorted(c.items()):
+        if k.startswith('state:'):
+            print(f'    {k[6:]}: {v}')
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('timesheet')
@@ -264,6 +321,10 @@ def main():
         for k, v in sorted(c.items()):
             if ':' in k:
                 print(f'    {k}: {v}')
+        c = payments_fidelity(invoices, read_records(a.ledger, 'payments'), mirror.sheet('invoices'),
+                              mirror.sheet('invoice-payments'))
+        results['payments'] = dict(sorted(c.items()))
+        print_payments(c)
 
     if a.all:
         c = collections.Counter()

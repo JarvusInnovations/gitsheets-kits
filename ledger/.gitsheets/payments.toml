@@ -1,0 +1,11 @@
+# Money received against an invoice, or paid back on a credit note, filed
+# under the invoice it applies to: payments/2027-001/<id>.toml
+# Whether an invoice is paid is derived from these (tools/check_payments.py),
+# never stored on the invoice.
+[gitsheet]
+root = 'payments'
+path = '${{ invoice }}/${{ id }}'
+implements = ['gitsheets.io/ledger/payment/v1']
+
+[gitsheet.fields.invoice]
+reference = { sheet = 'invoices', field = 'id' }

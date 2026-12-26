@@ -1,0 +1,15 @@
+"$id" = "https://harvestapp.com/harvest/company/v1"
+"$schema" = "http://json-schema.org/draft-07/schema#"
+description = "The Harvest account's settings (GET /v2/company), one record. A mapping reads only its currency. The record is the Harvest API v2 object as a sync mirrors it: nested objects flattened to parent_child keys (client.id becomes client_id), arrays kept as arrays of flattened objects, and fields the API returned as null left out. Only the fields a mapping reads are described here; every other field Harvest sends passes through unchecked."
+required = ["currency"]
+title = "Harvest company"
+type = "object"
+
+[properties.account_id]
+description = "Added by the mirror, not sent by Harvest: the account's id."
+type = "integer"
+
+[properties.currency]
+description = "The account's currency: the currency of amounts that carry none, such as cost rates. ISO 4217 code (USD)."
+pattern = "^[A-Z]{3}$"
+type = "string"
