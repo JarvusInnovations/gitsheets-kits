@@ -113,14 +113,15 @@ Decisions: [0002 rate on the invoice line](../specs/decisions/0002-rate-on-the-i
 
 - Real mirror, in memory through `build()`, counts only: 108,602 entries mapped, 66,971 billable, 61,223 billed. 60,758 billed entries carry `billed_rate` (unchanged by the project-billing work); 465 billed entries have no rate and no line. 3,976 stamps on unbilled entries were left in the mirror. 116 people carry a cost-rate list, 162 items in all; cost lookups 106,967 one, 1,635 none, 0 ambiguous. All 1,528 invoices still total to the cent; all 1,652 payments map and every invoice's paid amount agrees.
 - Project billing on the real mirror: 372 projects `hourly`, 192 `none`, 52 `fixed_fee` (51 with a fee, 1 without). Budgets: 264 minutes over the project, 19 monthly; 77 amounts over the project, 1 monthly; 11 per-person, per-task or task-fee budgets kept in `x_harvest`. No project contradicts its `billable`. Every record of the two new vendor sheets validates (5,163 task and 2,378 user assignments).
-- Starting price list on the real mirror: 21 Rate records (9 project, 12 project and person, 0 project and task), one active project rate with no value, archived projects skipped. Of 1,061 unbilled billable entries on active projects, 0 get a rate: every one is dated before the export run, which is the rates' `starts_on`. Across all 5,922 unbilled billable entries, also none.
+- Starting price list on the real mirror: 21 Rate records (9 project, 12 project and person, 0 project and task), none with `starts_on`, one active project rate with no value, archived projects skipped. Of 1,061 unbilled billable entries on active projects, all 1,061 get exactly one rate, none ambiguous. A first version dated these rates by the export run, which priced none of that time (all of it is older); the project owner decided they apply since always, as the source would price the same time today, and a rate added later takes over from its own `starts_on`.
 - `billing.fee` is optional on `fixed_fee` because one real fixed-fee project has no fee. The billable pairing is one-way (`hourly` and `fixed_fee` require `billable = true`; `none` allows either) because 129 real projects are billable with no billing mode.
 - `starts_on` on a cost-rate item stays optional: 116 of the 162 real items have no start date.
 - `billed_rate` was chosen over a field on any stamped entry: an entry stamped by the source but billed later by the kit would otherwise carry a rate that competes with the Rate record that prices it.
 - Lines in the example invoice reorder, because the producer now groups by unit amount rather than by rate id. Totals are unchanged.
 - No other place splits data for access reasons. The `notes` passage on private work logs is about text shown to clients, not access; rates, payments and week approvals are separate sheets for how they are written.
+- Decision record 0002 lost its *Revisit if* section: neither condition was stated in the discussion. It stays `proposed`.
 - CI passed on the head before this closeout commit, and runs again on it.
 
 ## Follow-ups
 
-- Tracked as: the project owner to decide whether the starting price list should apply to unbilled time dated before the export run (for example by leaving `starts_on` out on a first import); as specified, it prices none of it.
+None.
