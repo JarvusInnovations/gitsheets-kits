@@ -219,21 +219,58 @@ client = doc(
     },
 )
 
+MONEY_CUR = 'The currency of amount: an ISO 4217 code in capitals (USD, EUR).'
+
 project = doc(
     'project', 'Project',
-    'A body of work that time is recorded against, usually for one client.' + EXT,
+    ('A body of work that time is recorded against, usually for one client, and how it is billed (billing). '
+     'billing.method hourly or fixed_fee requires billable = true; none goes with either value: with billable = '
+     'false the time is not billable, with billable = true it may be marked billable but is not invoiced from '
+     'time. A project with no billing states no method; a producer treats it as hourly.' + EXT),
     ['id', 'name'],
     {
         'id': key('Stable, human-readable identifier (acme-website-rebuild).'),
         'name': {'type': 'string', 'minLength': 1, 'description': 'Name to show.'},
         'client': key('The client the project is for: the id of a client record. Absent for internal work.'),
         'code': {'type': 'string', 'minLength': 1, 'description': 'Short code the organisation uses for the project, such as a job number. Optional.'},
-        'billable': {'type': 'boolean', 'description': 'Default for new time entries on this project. Each entry records its own billable value; this is only the starting point.'},
+        'billable': {'type': 'boolean', 'description': 'Default for new time entries on this project. Each entry records its own billable value; this is only the starting point. Must be true when billing.method is hourly or fixed_fee.'},
         'starts_on': {'type': 'string', 'format': 'date', 'description': 'First day of the project, YYYY-MM-DD. Optional.'},
         'ends_on': {'type': 'string', 'format': 'date', 'description': 'Last day of the project, YYYY-MM-DD. Optional.'},
+        'billing': {
+            'type': 'object', 'required': ['method'],
+            'description': 'How the project is billed. Optional.',
+            'properties': {
+                'method': {'type': 'string', 'enum': ['hourly', 'fixed_fee', 'none'],
+                           'description': ('hourly: billable time is priced from rates (gitsheets.io/timesheet/rate/v1) by '
+                                           'their lookup rule, whichever scope applies. fixed_fee: billed a fixed fee, an '
+                                           'invoice line a person adds; time is not priced. none: not billed from time.')},
+                'fee': {'type': 'object', 'required': ['amount', 'currency'],
+                        'description': 'The fixed fee. Only with method fixed_fee, and optional there.',
+                        'properties': {'amount': minor('The fee.', minimum=0), 'currency': currency(MONEY_CUR)}},
+                'budget': {
+                    'type': 'object', 'required': ['period'],
+                    'description': 'A budget: minutes, or amount with currency, exactly one of the two, over a period.',
+                    'properties': {
+                        'minutes': {'type': 'integer', 'minimum': 0, 'description': 'A budget of time, in whole minutes.'},
+                        'amount': minor('A budget of money.', minimum=0),
+                        'currency': currency(MONEY_CUR),
+                        'period': {'type': 'string', 'enum': ['project', 'month'],
+                                   'description': 'project: over the whole project. month: resets each month.'},
+                    },
+                    'oneOf': [
+                        {'required': ['minutes'], 'not': {'anyOf': [{'required': ['amount']}, {'required': ['currency']}]}},
+                        {'required': ['amount', 'currency'], 'not': {'required': ['minutes']}},
+                    ],
+                },
+            },
+            'if': {'properties': {'method': {'const': 'fixed_fee'}}},
+            'else': {'not': {'required': ['fee']}},
+        },
         'active': active(),
         'origin': origin(),
     },
+    {'if': {'required': ['billing'], 'properties': {'billing': {'properties': {'method': {'enum': ['hourly', 'fixed_fee']}}}}},
+     'then': {'required': ['billable'], 'properties': {'billable': {'const': True}}}},
 )
 
 task = doc(

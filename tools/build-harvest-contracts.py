@@ -161,6 +161,7 @@ user = doc(
         'is_contractor': flag('Whether the user is a contractor.'),
         'timezone': text('The user\'s time zone as a Rails zone name (Eastern Time (US & Canada)), not IANA.'),
         'weekly_capacity': {'type': 'integer', 'description': 'Hours the user is expected to work a week, in seconds.'},
+        'default_hourly_rate': money('The user\'s current default billable rate per hour; a user assignment with use_default_rates = true bills at it. Today\'s value only.'),
         **timestamps(),
     },
 )
@@ -193,6 +194,14 @@ project = doc(
         'is_fixed_fee': flag('Whether the project is billed as a fixed fee.'),
         'bill_by': {'type': 'string', 'enum': ['Project', 'Tasks', 'People', 'none'],
                     'description': 'Where billable rates come from: one project rate, per task, per person, or none.'},
+        'hourly_rate': money('The project\'s current rate per hour, used when bill_by is Project. Today\'s value only.'),
+        'fee': money('The fixed fee, on a fixed-fee project.'),
+        'budget_by': {'type': 'string', 'enum': ['project', 'project_cost', 'task', 'task_fees', 'person', 'none'],
+                      'description': ('What the budget counts: project hours (budget), project cost (cost_budget), '
+                                      'hours per task, fees per task, hours per person, or no budget.')},
+        'budget': num('The budget in hours, when budget_by is project (or per task or person, set on the assignments).'),
+        'cost_budget': money('The budget in money, when budget_by is project_cost.'),
+        'budget_is_monthly': flag('Whether the budget resets every month.'),
         'starts_on': date('The project\'s start date.'),
         'ends_on': date('The project\'s end date.'),
         'notes': text('Project notes.'),
@@ -366,6 +375,41 @@ user_cost_rate = doc(
     },
 )
 
+task_assignment = doc(
+    'project-task-assignment', 'Harvest project task assignment',
+    ('One task assigned to a project (GET /v2/projects/{project_id}/task_assignments), with the mirror\'s project_id. '
+     'On a project billed by task, hourly_rate is that task\'s current rate there.'),
+    ['id', 'project_id', 'task_id', 'is_active', 'created_at', 'updated_at'],
+    {
+        'id': hid('the task assignment'),
+        'project_id': ref('the project'),
+        'task_id': ref('the task'),
+        'is_active': flag('False once the assignment is archived.'),
+        'billable': flag('Whether time with this task on this project is billable by default.'),
+        'hourly_rate': money('The task\'s current rate per hour on this project. Today\'s value only.'),
+        'budget': num('The task\'s budget on this project.'),
+        **timestamps(),
+    },
+)
+
+user_assignment = doc(
+    'project-user-assignment', 'Harvest project user assignment',
+    ('One user assigned to a project (GET /v2/projects/{project_id}/user_assignments), with the mirror\'s project_id. '
+     'On a project billed by person, the user\'s rate there is hourly_rate, or, when use_default_rates is true, the '
+     'user\'s default_hourly_rate.'),
+    ['id', 'project_id', 'user_id', 'is_active', 'use_default_rates', 'created_at', 'updated_at'],
+    {
+        'id': hid('the user assignment'),
+        'project_id': ref('the project'),
+        'user_id': ref('the user'),
+        'is_active': flag('False once the assignment is archived.'),
+        'use_default_rates': flag('True when the user bills at their default_hourly_rate on this project, not hourly_rate.'),
+        'hourly_rate': money('The user\'s current rate per hour on this project. Today\'s value only.'),
+        'budget': num('The user\'s budget on this project.'),
+        **timestamps(),
+    },
+)
+
 company = doc(
     'company', 'Harvest company',
     'The Harvest account\'s settings (GET /v2/company), one record. A mapping reads only its currency.',
@@ -380,7 +424,8 @@ out = sys.argv[1]
 os.makedirs(out, exist_ok=True)
 for n, d in [('time-entry', time_entry), ('user', user), ('client', client), ('project', project),
              ('task', task), ('invoice', invoice), ('expense', expense), ('estimate', estimate),
-             ('invoice-payment', invoice_payment), ('user-cost-rate', user_cost_rate), ('company', company)]:
+             ('invoice-payment', invoice_payment), ('user-cost-rate', user_cost_rate), ('company', company),
+             ('project-task-assignment', task_assignment), ('project-user-assignment', user_assignment)]:
     with open(os.path.join(out, f'harvest-{n}.v1.json'), 'w') as fh:
         json.dump(d, fh, indent=2, sort_keys=True)
         fh.write('\n')

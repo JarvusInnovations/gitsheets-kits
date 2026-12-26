@@ -10,6 +10,19 @@ description = "Where billable rates come from: one project rate, per task, per p
 enum = ["Project", "Tasks", "People", "none"]
 type = "string"
 
+[properties.budget]
+description = "The budget in hours, when budget_by is project (or per task or person, set on the assignments)."
+type = "number"
+
+[properties.budget_by]
+description = "What the budget counts: project hours (budget), project cost (cost_budget), hours per task, fees per task, hours per person, or no budget."
+enum = ["project", "project_cost", "task", "task_fees", "person", "none"]
+type = "string"
+
+[properties.budget_is_monthly]
+description = "Whether the budget resets every month."
+type = "boolean"
+
 [properties.client_id]
 description = "The Harvest id of the client (flattened from the nested object)."
 type = "integer"
@@ -17,6 +30,10 @@ type = "integer"
 [properties.code]
 description = "The project code."
 type = "string"
+
+[properties.cost_budget]
+description = "The budget in money, when budget_by is project_cost. A decimal amount in the record's currency, as Harvest sends it."
+type = "number"
 
 [properties.created_at]
 description = "When the record was created in Harvest. RFC 3339, in UTC."
@@ -27,6 +44,14 @@ type = "string"
 description = "The project's end date. YYYY-MM-DD."
 format = "date"
 type = "string"
+
+[properties.fee]
+description = "The fixed fee, on a fixed-fee project. A decimal amount in the record's currency, as Harvest sends it."
+type = "number"
+
+[properties.hourly_rate]
+description = "The project's current rate per hour, used when bill_by is Project. Today's value only. A decimal amount in the record's currency, as Harvest sends it."
+type = "number"
 
 [properties.id]
 description = "Harvest's numeric id of the project."
