@@ -1,9 +1,10 @@
 ---
-status: in-progress
+status: done
 depends: [payments-and-rates]
 specs:
   - specs/payments-and-rates.md
   - specs/principles.md
+pr: 8
 ---
 
 # Plan: rate on the invoice line, stamped rates carried as data, cost rates on the person, project billing
@@ -91,15 +92,15 @@ Decisions: [0002 rate on the invoice line](../specs/decisions/0002-rate-on-the-i
 - [x] The contracts accept `billed_rate` with `billed = true` and refuse it without, and refuse a person cost rate below zero or without a currency (`scripts/validate.sh`)
 - [x] `tools/check_billing.py` flags a line listing entries whose amount is not quantity times unit amount, and an entry whose `billed_rate` differs from its line (tests)
 - [x] `tools/check_rates.py` reports billed rates by source and cost rates from the person records (tests)
-- [ ] The mapping writes no Rate records from stamps and no `rate_check_*` counts; billed stamped fixture entries carry `billed_rate`; the unbilled stamped one does not (`test_reimport.sh`)
+- [x] The mapping writes no Rate records from stamps and no `rate_check_*` counts; billed stamped fixture entries carry `billed_rate`; the unbilled stamped one does not (`test_reimport.sh`)
 - [x] `scripts/validate.sh`, `tests/test_markdown_sheet.sh` and `mappings/harvest/tests/test_reimport.sh` pass
-- [ ] Real mirror, in memory, counts only: entries mapped, billable, carrying `billed_rate`, billed with no rate and no line, persons with cost rates and items, zero Rate records from stamps, and invoices and payments matching to the cent unchanged (1,528 and 1,652)
+- [x] Real mirror, in memory, counts only: entries mapped, billable, carrying `billed_rate`, billed with no rate and no line, persons with cost rates and items, zero Rate records from stamps, and invoices and payments matching to the cent unchanged (1,528 and 1,652)
 - [x] No passage in the repository gives access, review rules, code owners or sensitivity as a reason to keep data in its own sheet or file
-- [ ] The project contract refuses `hourly` or `fixed_fee` without `billable = true`, a fee on a non-fixed-fee project, and a budget with both or neither of `minutes` and `amount` (`scripts/validate.sh`)
-- [ ] `draft_invoices.py` drafts no time lines on `fixed_fee` and `none` projects, and counts the skipped time (tests)
-- [ ] The mapping maps billing methods, fees and budgets, and makes starting Rate records only on active projects, dated by the export run, honouring `use_default_rates`; re-import makes no duplicates (`test_reimport.sh`)
-- [ ] Real mirror, counts only: projects by method, fixed fee with and without a fee, budgets by kind and period, Rate records by scope, lookup outcomes for unbilled billable entries on active projects; invoices, payments and `billed_rate` counts unchanged
-- [ ] CI passes on the pull request
+- [x] The project contract refuses `hourly` or `fixed_fee` without `billable = true`, a fee on a non-fixed-fee project, and a budget with both or neither of `minutes` and `amount` (`scripts/validate.sh`)
+- [x] `draft_invoices.py` drafts no time lines on `fixed_fee` and `none` projects, and counts the skipped time (tests)
+- [x] The mapping maps billing methods, fees and budgets, and makes starting Rate records only on active projects, dated by the export run, honouring `use_default_rates`; re-import makes no duplicates (`test_reimport.sh`)
+- [x] Real mirror, counts only: projects by method, fixed fee with and without a fee, budgets by kind and period, Rate records by scope, lookup outcomes for unbilled billable entries on active projects; invoices, payments and `billed_rate` counts unchanged
+- [x] CI passes on the pull request
 
 ## Risks / unknowns
 
@@ -107,3 +108,19 @@ Decisions: [0002 rate on the invoice line](../specs/decisions/0002-rate-on-the-i
   and the next import carries them once the source bills the time.
 - **Fixture and example churn.** The person contract changes in place at `v1`; this is
   allowed only because nothing is released.
+
+## Notes
+
+- Real mirror, in memory through `build()`, counts only: 108,602 entries mapped, 66,971 billable, 61,223 billed. 60,758 billed entries carry `billed_rate` (unchanged by the project-billing work); 465 billed entries have no rate and no line. 3,976 stamps on unbilled entries were left in the mirror. 116 people carry a cost-rate list, 162 items in all; cost lookups 106,967 one, 1,635 none, 0 ambiguous. All 1,528 invoices still total to the cent; all 1,652 payments map and every invoice's paid amount agrees.
+- Project billing on the real mirror: 372 projects `hourly`, 192 `none`, 52 `fixed_fee` (51 with a fee, 1 without). Budgets: 264 minutes over the project, 19 monthly; 77 amounts over the project, 1 monthly; 11 per-person, per-task or task-fee budgets kept in `x_harvest`. No project contradicts its `billable`. Every record of the two new vendor sheets validates (5,163 task and 2,378 user assignments).
+- Starting price list on the real mirror: 21 Rate records (9 project, 12 project and person, 0 project and task), one active project rate with no value, archived projects skipped. Of 1,061 unbilled billable entries on active projects, 0 get a rate: every one is dated before the export run, which is the rates' `starts_on`. Across all 5,922 unbilled billable entries, also none.
+- `billing.fee` is optional on `fixed_fee` because one real fixed-fee project has no fee. The billable pairing is one-way (`hourly` and `fixed_fee` require `billable = true`; `none` allows either) because 129 real projects are billable with no billing mode.
+- `starts_on` on a cost-rate item stays optional: 116 of the 162 real items have no start date.
+- `billed_rate` was chosen over a field on any stamped entry: an entry stamped by the source but billed later by the kit would otherwise carry a rate that competes with the Rate record that prices it.
+- Lines in the example invoice reorder, because the producer now groups by unit amount rather than by rate id. Totals are unchanged.
+- No other place splits data for access reasons. The `notes` passage on private work logs is about text shown to clients, not access; rates, payments and week approvals are separate sheets for how they are written.
+- CI passed on the head before this closeout commit, and runs again on it.
+
+## Follow-ups
+
+- Tracked as: the project owner to decide whether the starting price list should apply to unbilled time dated before the export run (for example by leaving `starts_on` out on a first import); as specified, it prices none of it.
