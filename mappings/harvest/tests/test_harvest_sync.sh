@@ -10,7 +10,8 @@
 # fixture's records exactly.
 #
 # 1. the script sends GET requests only and takes credentials from nowhere
-#    but the environment
+#    but the environment (payments and cost rates included: one list per
+#    invoice, per user)
 # 2. a first sync into an empty mirror: full, paginated, flattened, nulls
 #    dropped, user slugs derived, validates, one run record
 # 3. a second sync: updated_since is the first run's start less the margin,
@@ -52,15 +53,15 @@ cp -R "$here/fixture/.gitsheets" "$m/"
 # Canned pages: nest each fixture record back into the API's shape.
 nest='
 def nest: reduce (to_entries[]) as $e ({};
-  ([ "task_assignment", "user_assignment", "expense_category", "client", "project", "task", "user",
-     "invoice", "retainer", "estimate" ] | map(. as $p | select($e.key | startswith($p + "_"))) | first) as $p
+  ([ "task_assignment", "user_assignment", "expense_category", "payment_gateway", "client", "project", "task",
+     "user", "invoice", "retainer", "estimate" ] | map(. as $p | select($e.key | startswith($p + "_"))) | first) as $p
   | if $p then .[$p] += {($e.key | ltrimstr($p + "_")): $e.value}
     else .[$e.key] = (if ($e.value | type) == "array" then $e.value | map(if type == "object" then nest else . end)
                       else $e.value end) end);
 del(.slug, .user_slug) | nest'
-page() {  # page <resource> <n> <next-page or ""> <total> : reads records on stdin
+page() {  # page <resource> <n> <next-page or ""> <total> [<list key>] : reads records on stdin
   mkdir -p "$work/api/$1"
-  jq -s --arg k "$1" --arg next "$3" --argjson total "$4" '
+  jq -s --arg k "${5:-$1}" --arg next "$3" --argjson total "$4" '
     {($k): ., per_page: 2000, total_entries: $total, page: 1,
      links: {next: (if $next == "" then null else "https://api.harvestapp.com/v2/\($k)?page=\($next)&per_page=2000" end)}}' \
     > "$work/api/$1/page-$2.json"
@@ -71,6 +72,18 @@ for pair in users:users clients:clients projects:projects tasks:tasks invoices:i
   q "$work/fixture" harvest "$sheet" | jq -c ".[] | $nest" > "$work/$res.raw"
   page "$res" 1 "" "$(wc -l < "$work/$res.raw")" < "$work/$res.raw"
 done
+# Child resources, one page per parent, without the ids the mirror adds.
+children() {  # children <sheet> <parent field> <parent resource> <child path> <list key>
+  local id
+  q "$work/fixture" harvest "$1" > "$work/$1.all"
+  for id in $(jq -r --arg f "$2" '.[][$f]' "$work/$1.all" | sort -u); do
+    jq -c --arg f "$2" --argjson id "$id" ".[] | select(.[\$f] == \$id) | del(.[\$f], .user_slug) | $nest" "$work/$1.all" \
+      > "$work/$1.$id.raw"
+    page "$3/$id/$4" 1 "" "$(wc -l < "$work/$1.$id.raw")" "$5" < "$work/$1.$id.raw"
+  done
+}
+children invoice-payments invoice_id invoices payments invoice_payments
+children user-cost-rates user_id users cost_rates cost_rates
 # Time entries on two pages, one with a null the sync must drop.
 q "$work/fixture" harvest time-entries | jq -c ".[] | $nest | if .id == 5004 then .external_reference = null | .cost_rate = null else . end" > "$work/te.raw"
 sed -n 1,6p "$work/te.raw" | page time_entries 1 2 10
@@ -89,21 +102,25 @@ check "exit 0" "[ $rc -eq 0 ]" || cat "$work/err"
 check "both pages of time entries fetched" "grep -q 'time_entries?per_page=2000\$' '$work/requests.log' && grep -q 'time_entries?page=2&per_page=2000' '$work/requests.log'"
 check "a first run fetches everything (no updated_since)" "! grep -q updated_since '$work/requests.log'"
 check "the token is never printed" "! grep -rq tok-not-a-real-secret '$work/out' '$work/err'"
-for s in users clients projects tasks time-entries invoices expenses estimates; do
+for s in users clients projects tasks time-entries invoices expenses estimates invoice-payments user-cost-rates; do
   check "$s: the synced records equal the fixture's" "[ \"\$(q '$m' harvest $s)\" = \"\$(q '$work/fixture' harvest $s)\" ]"
 done
+check "payments asked for per invoice, cost rates per user, with no updated_since" "grep -q 'invoices/9001/payments?per_page=2000\$' '$work/requests.log' && grep -q 'invoices/9002/payments?per_page=2000\$' '$work/requests.log' && grep -q 'users/11/cost_rates?per_page=2000\$' '$work/requests.log' && grep -q 'users/12/cost_rates?per_page=2000\$' '$work/requests.log'"
+check "payment gateway flattened, parent ids added, user slug on cost rates" "git -C '$m' show harvest:invoice-payments/9001/8102.toml | grep -qx 'payment_gateway_name = \"Example Pay\"' && git -C '$m' cat-file -e harvest:user-cost-rates/ana-lima/7102.toml"
 check "nested objects flattened (project_id), arrays kept (line_items)" "q '$m' harvest invoices | jq -e '.[0].line_items[0].project_id == 101' >/dev/null"
 check "null fields dropped" "q '$m' harvest time-entries | jq -e 'map(select(.id == 5004)) | .[0] | (has(\"cost_rate\") or has(\"external_reference\")) | not' >/dev/null"
 check "user slugs derived for new users, and carried on their entries" "git -C '$m' cat-file -e harvest:users/ana-lima.toml && git -C '$m' cat-file -e harvest:time-entries/ana-lima/2026/03/02/5001.toml"
 check "the mirror validates" "grep -q 'run recorded: 2026-05-01T120000Z' '$work/out'"
 runs=$(q "$m" harvest export-runs)
 check "one run record: full, counts fetched and changed" "jq -e 'length == 1 and .[0].mode == \"full\" and .[0].fetched.time_entries == 10 and .[0].changed[\"time-entries\"] == 10 and .[0].api_total_entries.time_entries == 10 and (.[0] | has(\"updated_since\") | not)' <<<'$runs' >/dev/null"
+check "the run record counts the child resources" "jq -e '.[0].fetched[\"invoices/payments\"] == 3 and .[0].api_total_entries[\"users/cost_rates\"] == 3 and .[0].changed[\"user-cost-rates\"] == 3' <<<'$runs' >/dev/null"
 
 echo "== 3. second sync: watermark, nothing changes"
 before=$(commits); : > "$work/requests.log"
 HARVEST_SYNC_CLOCK=2026-05-01T13:00:00Z run; rc=$?
 check "exit 0" "[ $rc -eq 0 ]"
 check "updated_since is the last start less 300 seconds, on all eight lists" "[ \$(grep -c 'per_page=2000&updated_since=2026-05-01T11:55:00Z\$' '$work/requests.log') -eq 8 ]"
+check "child lists never carry updated_since" "! grep -E '/(payments|cost_rates)\\?' '$work/requests.log' | grep -q updated_since"
 check "only the run record was committed" "[ \$(commits) -eq \$((before + 1)) ]"
 runs=$(q "$m" harvest export-runs)
 check "the run record keeps updated_since and changed nothing" "jq -e '.[1].mode == \"since\" and .[1].updated_since == \"2026-05-01T11:55:00Z\" and ([.[1].changed[]] | add) == 0' <<<'$runs' >/dev/null"
@@ -124,6 +141,10 @@ check "the moved entry is at its new path only" "git -C '$m' cat-file -e harvest
 check "no record added or lost" "[ \$(git -C '$m' ls-tree -r --name-only harvest -- time-entries/ | wc -l) -eq $files_before ]"
 check "reported: changed 2, moved 1" "grep -qx 'time-entries: fetched 10, changed 2, moved 1' '$work/out'"
 
+jq -c 'if .id == 7103 then .amount = 65.0 else . end' "$work/user-cost-rates.12.raw" | page users/12/cost_rates 1 "" 1 cost_rates
+HARVEST_SYNC_CLOCK=2026-05-02T13:00:00Z run; rc=$?
+check "a changed cost rate updates in place" "[ $rc -eq 0 ] && grep -qx 'user-cost-rates: fetched 3, changed 1, moved 0' '$work/out' && git -C '$m' show harvest:user-cost-rates/ben-okafor/7103.toml | grep -qE '^amount = 65(\\.0)?$'"
+
 echo "== 5. --dry-run"
 jq -c 'if .id == 5002 then .notes = "Dry" else . end' "$work/te2.raw" | sed -n 1,6p | page time_entries 1 2 10
 before=$(head)
@@ -143,6 +164,10 @@ echo 429 > "$work/api/time_entries/page-2.status"
 HARVEST_SYNC_CLOCK=2026-05-03T12:00:00Z run; rc=$?
 check "a 429 on a later page also stops it, writing nothing" "[ $rc -eq 1 ] && [ \"\$(head)\" = '$before' ]"
 rm "$work/api/time_entries/page-2.status"
+echo 500 > "$work/api/invoices/9001/payments/page-1.status"
+HARVEST_SYNC_CLOCK=2026-05-03T12:00:00Z run; rc=$?
+check "a bad status on a child resource stops it too, writing nothing" "[ $rc -eq 1 ] && grep -q 'GET /invoices/9001/payments (page 1) returned HTTP 500' '$work/err' && [ \"\$(head)\" = '$before' ]"
+rm "$work/api/invoices/9001/payments/page-1.status"
 
 echo "== 7. a record that breaks a vendor contract"
 jq -c 'if .id == 5002 then .hours = "2.5" else . end' "$work/te2.raw" | sed -n 1,6p | page time_entries 1 2 10
