@@ -1,9 +1,10 @@
 ---
-status: in-progress
+status: done
 depends: [payments-and-rates]
 specs:
   - specs/payments-and-rates.md
   - specs/principles.md
+pr: 8
 ---
 
 # Plan: rate on the invoice line, stamped rates carried as data, cost rates on the person
@@ -72,15 +73,15 @@ Decisions: [0002 rate on the invoice line](../specs/decisions/0002-rate-on-the-i
 
 ## Validation
 
-- [ ] `specops decisions` lists 0002 at `proposed` with no warnings
-- [ ] The contracts accept `billed_rate` with `billed = true` and refuse it without, and refuse a person cost rate below zero or without a currency (`scripts/validate.sh`)
-- [ ] `tools/check_billing.py` flags a line listing entries whose amount is not quantity times unit amount, and an entry whose `billed_rate` differs from its line (tests)
-- [ ] `tools/check_rates.py` reports billed rates by source and cost rates from the person records (tests)
-- [ ] The mapping writes no Rate records and no `rate_check_*` counts; billed stamped fixture entries carry `billed_rate`; the unbilled stamped one does not (`test_reimport.sh`)
-- [ ] `scripts/validate.sh`, `tests/test_markdown_sheet.sh` and `mappings/harvest/tests/test_reimport.sh` pass
-- [ ] Real mirror, in memory, counts only: entries mapped, billable, carrying `billed_rate`, billed with no rate and no line, persons with cost rates and items, zero Rate records, and invoices and payments matching to the cent unchanged (1,528 and 1,652)
-- [ ] No passage in the repository gives access, review rules, code owners or sensitivity as a reason to keep data in its own sheet or file
-- [ ] CI passes on the pull request
+- [x] `specops decisions` lists 0002 at `proposed` with no warnings
+- [x] The contracts accept `billed_rate` with `billed = true` and refuse it without, and refuse a person cost rate below zero or without a currency (`scripts/validate.sh`)
+- [x] `tools/check_billing.py` flags a line listing entries whose amount is not quantity times unit amount, and an entry whose `billed_rate` differs from its line (tests)
+- [x] `tools/check_rates.py` reports billed rates by source and cost rates from the person records (tests)
+- [x] The mapping writes no Rate records and no `rate_check_*` counts; billed stamped fixture entries carry `billed_rate`; the unbilled stamped one does not (`test_reimport.sh`)
+- [x] `scripts/validate.sh`, `tests/test_markdown_sheet.sh` and `mappings/harvest/tests/test_reimport.sh` pass
+- [x] Real mirror, in memory, counts only: entries mapped, billable, carrying `billed_rate`, billed with no rate and no line, persons with cost rates and items, zero Rate records, and invoices and payments matching to the cent unchanged (1,528 and 1,652)
+- [x] No passage in the repository gives access, review rules, code owners or sensitivity as a reason to keep data in its own sheet or file
+- [x] CI passes on the pull request
 
 ## Risks / unknowns
 
@@ -88,3 +89,16 @@ Decisions: [0002 rate on the invoice line](../specs/decisions/0002-rate-on-the-i
   and the next import carries them once the source bills the time.
 - **Fixture and example churn.** The person contract changes in place at `v1`; this is
   allowed only because nothing is released.
+
+## Notes
+
+- Real mirror, in memory through `build()`, counts only: 108,602 entries mapped, 66,971 billable, 61,223 billed. 60,758 billed entries carry `billed_rate`; 465 billed entries have no rate and no line (none of them stamped). 3,976 stamps on unbilled entries were left in the mirror. 116 people carry a cost-rate list, 162 items in all; cost lookups are unchanged (106,967 one, 1,635 none, 0 ambiguous). The mapping produced zero Rate records. All 1,528 invoices still total to the cent and all 1,652 payments map, with every invoice's paid amount agreeing.
+- `starts_on` on a cost-rate item stays optional: 116 of the 162 real items have no start date, because the vendor's first cost rate for each person has none.
+- `billed_rate` was chosen over a field on any stamped entry: an entry stamped by the source but billed later by the kit would otherwise carry a rate that competes with the Rate record that prices it, and the line check would flag it in normal use.
+- Lines in the example invoice reorder, because the producer now groups by unit amount rather than by rate id. Totals are unchanged.
+- No other place splits data for access reasons. The `notes` passage on private work logs is about text shown to clients, not access; rates, payments and week approvals are separate sheets for how they are written.
+- CI passed on the head before this closeout commit, and runs again on it.
+
+## Follow-ups
+
+None.
