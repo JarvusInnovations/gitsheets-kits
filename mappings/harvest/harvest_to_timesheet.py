@@ -807,8 +807,17 @@ def build(mirror, negative_hours='carry', existing_repo=None, existing_ledger=No
             issues['cost_check_differs_from_snapshot'] += 1
     issues['cost_rate_conflicts_same_person_same_start'] += cidx.conflicts
 
-    customers = [drop_none({'id': client_key[r['id']], 'name': r['name'], 'origin': origin('clients', r['id'])})
-                 for r in clients]
+    # One ledger customer per client, with the same key: the client names no
+    # customer (faithful import). Harvest's address is one free-text field, so
+    # it stays in x_harvest rather than being parsed into billing_address.
+    customers = [drop_none({
+        'id': client_key[r['id']],
+        'name': r['name'],
+        'active': r.get('is_active'),
+        'currency': r.get('currency'),
+        'origin': origin('clients', r['id']),
+        'x_harvest': drop_none({'address': r.get('address')}),
+    }) for r in clients]
     out_invoices, pdfs = map_invoices(invoices, inv_key, mirror, client_key, project_key)
     issues['invoice_pdf_available'] += len(pdfs)
     out_payments = map_payments(payments, invoices, inv_key, mapped_invoice, exl)
