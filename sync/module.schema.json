@@ -1,0 +1,121 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gitsheets.io/sync/module/v1.json",
+  "title": "Sync module manifest (module.toml), interface 1",
+  "description": "See specs/sync-modules.md. Credentials are named, never given.",
+  "type": "object",
+  "required": ["interface", "id", "vendor", "direction", "commands", "mirror", "map"],
+  "additionalProperties": false,
+  "properties": {
+    "interface": {"const": 1},
+    "id": {"type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"},
+    "vendor": {"type": "string", "pattern": "^[a-z0-9.-]+\\.[a-z]+$"},
+    "system": {"type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"},
+    "description": {"type": "string"},
+    "direction": {"enum": ["pull", "pull-push"]},
+    "credentials": {
+      "type": "array",
+      "items": {"type": "string", "pattern": "^[A-Z][A-Z0-9_]*$"}
+    },
+    "offline_stub": {"type": "string", "pattern": "^[A-Z][A-Z0-9_]*$"},
+    "commands": {
+      "type": "object",
+      "required": ["mirror", "validate", "map"],
+      "additionalProperties": false,
+      "properties": {
+        "mirror": {"$ref": "#/$defs/command"},
+        "validate": {"$ref": "#/$defs/command"},
+        "map": {"$ref": "#/$defs/command"},
+        "push": {"$ref": "#/$defs/command"}
+      }
+    },
+    "mirror": {
+      "type": "object",
+      "required": ["mode", "sheet_configs", "schemas", "sheets"],
+      "additionalProperties": false,
+      "properties": {
+        "mode": {"enum": ["incremental", "full-replace"]},
+        "watermark_sheet": {"$ref": "#/$defs/sheet"},
+        "sheet_configs": {"type": "string", "minLength": 1},
+        "branch": {"type": "string", "minLength": 1},
+        "schemas": {
+          "type": "object",
+          "required": ["source", "contracts"],
+          "additionalProperties": false,
+          "properties": {
+            "source": {"enum": ["hand-written", "generated"]},
+            "contracts": {"type": "string", "minLength": 1},
+            "generate": {"$ref": "#/$defs/command"}
+          },
+          "allOf": [
+            {"if": {"properties": {"source": {"const": "generated"}}},
+             "then": {"required": ["generate"]}},
+            {"if": {"properties": {"source": {"const": "hand-written"}}},
+             "then": {"not": {"required": ["generate"]}}}
+          ]
+        },
+        "sheets": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["name", "contract", "resource"],
+            "additionalProperties": false,
+            "properties": {
+              "name": {"$ref": "#/$defs/sheet"},
+              "contract": {"type": "string", "pattern": "^[a-z0-9.-]+/[a-z0-9-]+(/[a-z0-9-]+)*/v[0-9]+$"},
+              "resource": {"type": "string", "pattern": "^[A-Za-z0-9_.-]+(/([A-Za-z0-9_.-]+|\\{[a-z_][a-z0-9_]*\\}))*$"},
+              "key": {"type": "string", "minLength": 1}
+            }
+          }
+        }
+      },
+      "allOf": [
+        {"if": {"properties": {"mode": {"const": "incremental"}}},
+         "then": {"required": ["watermark_sheet"]}}
+      ]
+    },
+    "map": {
+      "type": "object",
+      "required": ["produces", "consumes"],
+      "additionalProperties": false,
+      "properties": {
+        "produces": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["sheet", "contract"],
+            "additionalProperties": false,
+            "properties": {
+              "sheet": {"$ref": "#/$defs/sheet"},
+              "contract": {"type": "string", "pattern": "^[a-z0-9.-]+/[a-z0-9-]+(/[a-z0-9-]+)*/v[0-9]+$"}
+            }
+          }
+        },
+        "consumes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["sheet", "claimed_by"],
+            "additionalProperties": false,
+            "properties": {
+              "sheet": {"$ref": "#/$defs/sheet"},
+              "claimed_by": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/sheet"}}
+            }
+          }
+        }
+      }
+    }
+  },
+  "allOf": [
+    {"if": {"properties": {"direction": {"const": "pull"}}},
+     "then": {"properties": {"commands": {"not": {"required": ["push"]}}}}},
+    {"if": {"properties": {"direction": {"const": "pull-push"}}},
+     "then": {"properties": {"commands": {"required": ["push"]}}}}
+  ],
+  "$defs": {
+    "command": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
+    "sheet": {"type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"}
+  }
+}
