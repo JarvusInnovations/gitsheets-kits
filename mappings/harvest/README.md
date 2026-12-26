@@ -1,6 +1,6 @@
 # Harvest to Timesheet, Invoice and Payment
 
-This folder maps a [Harvest](https://help.getharvest.com/api-v2/) account's data into the Timesheet (with each person's cost rates and each billed entry's rate), ledger Invoice and Payment contracts. It makes no Rate records.
+This folder maps a [Harvest](https://help.getharvest.com/api-v2/) account's data into the Timesheet (with each person's cost rates and each billed entry's rate), ledger Invoice and Payment contracts. It copies the rates Harvest is configured with today, on active projects, as a starting price list, and derives no rates from the stamps on entries. It carries what Harvest recorded as recorded, and matches nothing on the side (see `specs/principles.md`).
 
 ## Mirror, validate, map
 
@@ -32,6 +32,8 @@ The vendor contracts are thin. The fields a mapping reads are typed, and require
 | `invoice-payments` | `harvestapp.com/harvest/invoice-payment/v1` |
 | `user-cost-rates` | `harvestapp.com/harvest/user-cost-rate/v1` |
 | `company` | `harvestapp.com/harvest/company/v1` |
+| `project-task-assignments` | `harvestapp.com/harvest/project-task-assignment/v1` |
+| `project-user-assignments` | `harvestapp.com/harvest/project-user-assignment/v1` |
 
 ```console
 $ mappings/harvest/validate-mirror.sh <mirror-repo> [--branch <name>]
@@ -109,8 +111,9 @@ invoice-payments/<invoice_id>/<id>.toml
 user-cost-rates/<user_slug>/<id>.toml
 company/<account_id>.toml          (read for the account's currency)
 expenses/<YYYY>/<MM>/<id>.toml, estimates/<YYYY>/<id>.toml   (validated, not mapped yet)
-project-task-assignments/, project-user-assignments/, roles/   (not read)
-export-runs/<run_id>.toml   (one per export or sync run: the watermark sync.sh reads; not read by the mapping)
+project-task-assignments/<project_id>/<id>.toml, project-user-assignments/<project_id>/<id>.toml   (today's rates; written by a full export, not by sync.sh)
+roles/   (not read)
+export-runs/<run_id>.toml   (one per export or sync run: the watermark sync.sh reads; the mapping dates the starting price list by the latest)
 ```
 
 ## Keys
@@ -122,6 +125,7 @@ export-runs/<run_id>.toml   (one per export or sync run: the watermark sync.sh r
 | Project | The project name as a slug | `harvest:projects/<id>` |
 | Task | The task name as a slug | `harvest:tasks/<id>` |
 | Time entry | `harvest-<id>` | `harvest:time_entries/<id>` |
+| Rate (starting price list) | `harvest-p<project>[-t<task>\|-u<user>]-<yyyymmdd>` | `harvest:projects/<id>[/task_assignments/<id>\|/user_assignments/<id>]@<starts_on>` |
 | Cost rate (an item of the person's `cost_rates`) | none | `harvest:users/<user_id>/cost_rates/<id>` |
 | Invoice | The invoice number as a slug | `harvest:invoices/<id>` |
 | Payment | `harvest-<id>` | `harvest:invoices/<invoice_id>/payments/<id>` |
@@ -193,17 +197,19 @@ The `origin` path is Harvest's own API resource name, so `harvest:time_entries/1
 | client `currency`, `address` | `x_harvest.currency`, `x_harvest.address` | Extension |
 | project `name`, `code`, `is_active`, `starts_on`, `ends_on`, `is_billable` | `name`, `code`, `active`, `starts_on`, `ends_on`, `billable` | |
 | project `client_id` | project `client` | The client key |
-| project `notes`, `bill_by`, `is_fixed_fee` | `x_harvest.notes`, `x_harvest.bill_by`, `x_harvest.is_fixed_fee` | Extension |
-| project budgets, fees, `hourly_rate` | (dropped) | |
+| project `bill_by`, `is_fixed_fee`, `fee`, `budget_by`, `budget`, `cost_budget`, `budget_is_monthly` | `billing` | See *Project billing* below |
+| project `notes`, `bill_by`, `is_fixed_fee`, `budget_by` | `x_harvest.*` | Extension, unchanged |
+| project `budget`, `cost_budget` when `budget_by` is `person`, `task` or `task_fees`; `cost_budget_include_expenses` when it is `project_cost` | `x_harvest.*` | Budgets the kit's budget does not fit, kept as Harvest recorded them |
+| project `hourly_rate` | a Rate record, on active projects billed by project | See *Starting price list* below |
 | task `name`, `is_active`, `billable_by_default` | `name`, `active`, `billable` | Tasks are shared (no `project`); assignments are not mapped |
 
 ## Billable rates
 
-Harvest stamps a billable rate on each billable entry (`billable_rate`). It assigns rates by person, by task or by project, and any of those can change over time, so the stamps do not determine one set of rate rules. The mapping does not try to rebuild one. It creates no Rate records. Why: [0002](../../specs/decisions/0002-rate-on-the-invoice-line.md).
+Harvest stamps a billable rate on each billable entry (`billable_rate`). It assigns rates by person, by task or by project, and any of those can change over time, so the stamps do not determine one set of rate rules. The mapping does not try to rebuild one, and makes no Rate records from the stamps. Why: [0002](../../specs/decisions/0002-rate-on-the-invoice-line.md).
 
 - **A billed entry keeps its stamp as data.** On an entry with `is_billed = true`, the stamp is copied unchanged into the billing extension's `billed_rate`: `amount` in cents, and `currency` from the entry's `client_currency` (or its client's). Harvest's invoice lines do not say which entries they cover, so this is the only record of the rate a billed entry was charged at.
 - **A stamp on time not yet billed is not carried.** Time not yet billed is priced from the Rate records an organisation keeps itself, and `billed_rate` is valid only on billed time. The stamp stays in the mirror; once Harvest bills the entry, the next import carries it.
-- **Rate records start empty.** They are the organisation's own price list for time not yet billed, not a reconstruction of history.
+- **No rates from stamps.** Rate records are the organisation's own price list for time not yet billed, not a reconstruction of history. The only ones the mapping makes are today's configured rates (below).
 
 The report counts `billed_rate_carried`, `billed_entry_without_stamped_rate`, `stamped_rate_on_unbilled_entry_not_carried` and `stamped_rate_without_currency`.
 
@@ -213,6 +219,35 @@ The report counts `billed_rate_carried`, `billed_entry_without_stamped_rate`, `s
 - **The rate of billed time with no stamp.** A billed entry Harvest stamped no rate on has no rate in the kit: its invoice's lines do not list it.
 - **History of a person's default rate.** Harvest keeps one (`/v2/users/{id}/billable_rates`), but the mirror does not export it, so the mapping does not read it.
 - **Rates by role.** A Harvest role is a name and a list of users, with no rate.
+
+## Starting price list
+
+The rates Harvest is configured with today are copied, as they stand, into Rate records. This is Harvest's current configuration, not anything derived from the stamps on entries, and these rates price only time not yet billed.
+
+| Project's `bill_by` | Rate record scope | Amount from |
+| --- | --- | --- |
+| `Project` | `project` | the project's `hourly_rate` |
+| `Tasks` | `project` and `task` | each task assignment's `hourly_rate` |
+| `People` | `project` and `person` | each user assignment's `hourly_rate`, or the user's `default_hourly_rate` when the assignment has `use_default_rates = true` |
+| `none` | none | |
+
+- **Active projects only.** An archived project gets none (`starting_rates_skipped_archived_project`). Every assignment of an active project is read, active or not.
+- **`starts_on` is the date of the latest export run** in the mirror (`export-runs`), never the clock. So these rates do not price time dated before that run; time imported unbilled from before it has no rate until the organisation adds one.
+- `currency` is the project's client's; `origin` names the project or assignment and the date.
+- **Re-import** with `--existing` adds a record only for a rate that changed since the latest existing one for the same vendor record (`starting_rate_unchanged_kept_existing`).
+
+## Project billing
+
+| Harvest | `billing` |
+| --- | --- |
+| `is_fixed_fee = true` | `method = "fixed_fee"`, `fee` from `fee` in cents in the company's currency; with no `fee`, no `fee` (`project_fixed_fee_without_fee`) |
+| otherwise `bill_by` `Project`, `Tasks` or `People` | `method = "hourly"` |
+| otherwise `bill_by` `none` | `method = "none"` |
+| `budget_by = "project"` | `budget.minutes`: `budget` hours times 60, rounded half up |
+| `budget_by = "project_cost"` | `budget.amount` and `budget.currency`: `cost_budget` in cents, in the company's currency |
+| `budget_is_monthly` | `budget.period`: `month` when true, otherwise `project` |
+
+Per-person, per-task and task-fee budgets do not fit the kit's budget: they stay in `x_harvest` with `bill_by`, as Harvest recorded them, and are counted (`project_budget_by_*_kept_in_x_harvest`). A project whose method would contradict its `billable` gets no `billing` table (`project_billing_contradicts_billable_left_out`).
 
 ## Cost rates
 
@@ -230,7 +265,7 @@ Each time entry also carries the cost rate Harvest stamped on it when it was sav
 
 ## The rates on every entry
 
-`report.json` has `rate_lookup`: for every mapped entry, what the rate rules (`tools/rates.py`) give. Billed entries are counted by where their rate comes from (the invoice line, which Harvest imports never have; the entry's `billed_rate`; or unknown). Billable entries not yet billed are counted by the billable lookup, which finds none, because the import makes no Rate records. Every entry is counted by its cost rate. It also counts the people with cost rates and their items. `tools/check_rates.py` gives the same counts from the loaded timesheet.
+`report.json` has `rate_lookup`: for every mapped entry, what the rate rules (`tools/rates.py`) give. Billed entries are counted by where their rate comes from (the invoice line, which Harvest imports never have; the entry's `billed_rate`; or unknown). Billable entries not yet billed are counted by the billable lookup over the starting price list, overall and on active projects (`billable_rate_on_active_projects`); time dated before the export run finds none. Every entry is counted by its cost rate. It also counts the people with cost rates and their items. `tools/check_rates.py` gives the same counts from the loaded timesheet.
 
 ## Invoices
 

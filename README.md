@@ -20,7 +20,7 @@ There are two kits:
 | `scripts/validate.sh` | Checks both examples with gitsheets, and shows that bad records are refused. |
 | `specs/`, `plans/` | What must be true of a contract and its mapping, and the record of each piece of work that built it. |
 | `tools/` | A reference invoice producer, the accept step, the done-through, billing, payment and rate checks, the rate rules, and scripts that rebuild the contracts and examples. |
-| `tests/` | Tests for those checks, a markdown sheet implementing the time-entry contract, and the Harvest mirror validator. |
+| `tests/` | Tests for those checks and the invoice producer, a markdown sheet implementing the time-entry contract, and the Harvest mirror validator. |
 
 ## The Timesheet format in plain language
 
@@ -31,7 +31,7 @@ A timesheet is made of these records. Each record is one small text file.
 | **Time entry** | One finished block of time one person spent on one day, on one project. | `id`, `person`, `date`, `minutes`, `project` | `task`, `notes`, `billable`, `start`, `end`, `tags`, `corrects`, `origin`; with the billing extension, `billed`, `invoice` and `billed_rate` |
 | **Person** | Someone who records time. | `id`, `name` | `email`, `timezone`, `cost_rates`, `active`, `origin` |
 | **Client** | An organisation the work is for. | `id`, `name` | `active`, `origin` |
-| **Project** | A body of work time is recorded against. | `id`, `name` | `client`, `code`, `billable`, `starts_on`, `ends_on`, `active`, `origin` |
+| **Project** | A body of work time is recorded against. | `id`, `name` | `client`, `code`, `billable`, `starts_on`, `ends_on`, `billing`, `active`, `origin` |
 | **Task** | A kind of work, such as Design or Meetings. | `id`, `name` | `project`, `billable`, `active`, `origin` |
 | **Done through** (optional) | The date up to which one person's time is finished. | `person`, `through` | `updated_at`, `origin` |
 | **Rate** | What an hour of billable time not yet billed is charged at. | `id`, `amount`, `currency` | `project`, `task`, `person`, `starts_on`, `ends_on`, `notes`, `origin` |
@@ -130,7 +130,7 @@ $ python3 -I tools/check_done_through.py <repo> --from origin/main     # working
 
 ### Rates
 
-A Rate record says what one hour of billable time is charged at, from a date, for a scope. Rate records are the price list an organisation keeps for time not yet billed: a producer prices a draft invoice line from them. They are never used to price time already billed, and they are not rebuilt from the history of what was billed. An importer creates none. Why: [0002](specs/decisions/0002-rate-on-the-invoice-line.md).
+A Rate record says what one hour of billable time is charged at, from a date, for a scope. Rate records are the price list an organisation keeps for time not yet billed: a producer prices a draft invoice line from them. They are never used to price time already billed, and they are not rebuilt from the history of what was billed. Why: [0002](specs/decisions/0002-rate-on-the-invoice-line.md). An importer may seed the list with the rates the source is configured with today, copied as they stand; those also price only time not yet billed.
 
 ```toml
 # rates/acme-website-rebuild-content-migration.toml
@@ -208,6 +208,34 @@ billed rate (billed entries): invoice line 6, entry 1, unknown 0
 cost rate (all entries): one 10, none 0, ambiguous 0
 rates: ok
 ```
+
+### How a project is billed
+
+A project may say how it is billed, in a `billing` table:
+
+```toml
+# projects/acme-website-rebuild.toml
+billable = true
+...
+
+[billing]
+method = "hourly"
+
+[billing.budget]
+minutes = 6000            # 100 hours
+period = "project"
+```
+
+- **`method`** is `hourly` (billable time is priced from Rate records; which rate applies, by project, task or person, is the lookup's job), `fixed_fee` (the fee is an invoice line a person adds; time is not priced) or `none` (not billed from time).
+- **`fee`** is the fixed fee, `amount` in cents and `currency`, only on `fixed_fee`. It may be left out there, because imported history holds fixed-fee projects with no fee recorded.
+- **`budget`** is `minutes`, or `amount` with `currency`, exactly one of the two, over a `period`: `project` (the whole project) or `month` (resets each month).
+- **With `billable`:** `hourly` and `fixed_fee` need the project's `billable = true`, and gitsheets refuses either without it. `none` goes with either: with `billable = false` the time is not billable; with `billable = true` it may be marked billable but is invoiced by hand, not from time. A project with no `billing` is treated as `hourly`.
+
+`tools/draft_invoices.py` drafts time lines only on `hourly` projects. On a `fixed_fee` project it drafts none, and on a `none` project nothing; it counts the billable time it skipped on each.
+
+### Imports are faithful
+
+An importer carries what its source recorded, as recorded, and never matches or normalizes records on the side: it does not try to match the rate stamped on an entry to an invoice line. What no kit field fits stays in its `x_<system>` fields. Records the kit creates are normalized. So an imported billed entry's rate is its stamp (`billed_rate`), and the rate of an entry the kit bills is its invoice line's. The rule is in [specs/principles.md](specs/principles.md).
 
 ### Who can read what
 
@@ -382,7 +410,7 @@ A vendor's own record format is a contract too. Importing from a vendor takes th
 
 | Vendor | Contracts | Validate a mirror |
 | --- | --- | --- |
-| Harvest | `harvestapp.com/harvest/{time-entry,user,client,project,task,invoice,expense,estimate,invoice-payment,user-cost-rate,company}/v1` | `mappings/harvest/validate-mirror.sh <repo> [--branch <name>]` |
+| Harvest | `harvestapp.com/harvest/{time-entry,user,client,project,task,invoice,expense,estimate,invoice-payment,user-cost-rate,company,project-task-assignment,project-user-assignment}/v1` | `mappings/harvest/validate-mirror.sh <repo> [--branch <name>]` |
 
 To bring a mirror up to date from the API (GET only, incremental by `updated_since`), see `mappings/harvest/sync.sh`.
 
