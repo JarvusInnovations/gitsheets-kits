@@ -1,6 +1,6 @@
-# Harvest to Timesheet, Rates, Invoice and Payment
+# Harvest to Timesheet, Invoice and Payment
 
-This folder maps a [Harvest](https://help.getharvest.com/api-v2/) account's data into the Timesheet, Rate, Cost rate, ledger Invoice and Payment contracts.
+This folder maps a [Harvest](https://help.getharvest.com/api-v2/) account's data into the Timesheet (with each person's cost rates and each billed entry's rate), ledger Invoice and Payment contracts. It makes no Rate records.
 
 ## Mirror, validate, map
 
@@ -67,10 +67,10 @@ The mirror needs an `export-runs` sheet config; `tests/fixture/.gitsheets/export
 
 ## The mapping scripts
 
-- `harvest_to_timesheet.py` validates a mirror with `validate-mirror.sh`, then reads it at one branch (default `HEAD`) from git objects, never the working tree, and writes one JSON Lines file per sheet, plus `report.json` with counts. A mirror that does not validate is refused: it exits non-zero and writes nothing. Its `build()` does the mapping in memory and returns the records and report, for checks that must not write records anywhere.
+- `harvest_to_timesheet.py` validates a mirror with `validate-mirror.sh`, then reads it at one branch (default `HEAD`) from git objects, never the working tree, and writes one JSON Lines file per sheet (people, clients, projects, tasks, time entries, customers, invoices, payments), plus `report.json` with counts. A mirror that does not validate is refused: it exits non-zero and writes nothing. Its `build()` does the mapping in memory and returns the records and report, for checks that must not write records anywhere.
 - `load.sh` writes those records through gitsheets into a timesheet repository (`<out-dir>/repo`) and a ledger repository (`<out-dir>/ledger`). Every record is checked against the contracts and the references, and the totals are computed.
 - `compare.sh` checks the result against the mirror: entries skipped by reason, and entries and minutes year by year, with the drift that rounding to whole minutes caused.
-- `backtest_invoices.py` compares every mapped invoice with Harvest's own (`--mirror`), and drafts each invoice from the imported time and rates (`--all`, or `--month`) to count how many come out the same. With `--mirror` it also reconciles payments: for every Harvest invoice, the mapped payments against what Harvest says was paid (amount less `due_amount`), to the cent, and Harvest's state against the settlement the ledger works out. It prints counts only.
+- `backtest_invoices.py` compares every mapped invoice with Harvest's own (`--mirror`), and drafts each invoice from the imported time at each entry's billed rate (`--all`, or `--month`) to count how many come out the same. Billed time is never priced from Rate records. With `--mirror` it also reconciles payments: for every Harvest invoice, the mapped payments against what Harvest says was paid (amount less `due_amount`), to the cent, and Harvest's state against the settlement the ledger works out. It prints counts only.
 - `tests/test_reimport.sh` runs all of it on a small invented mirror, including a refused mirror and a re-import after a rename.
 
 ```console
@@ -122,8 +122,7 @@ export-runs/<run_id>.toml   (one per export or sync run: the watermark sync.sh r
 | Project | The project name as a slug | `harvest:projects/<id>` |
 | Task | The task name as a slug | `harvest:tasks/<id>` |
 | Time entry | `harvest-<id>` | `harvest:time_entries/<id>` |
-| Rate | `harvest-p<project>[-t<task>][-u<user>]-<yyyymmdd>` | `harvest:projects/<id>[/task_assignments/<id> or /user_assignments/<id>]@<starts_on>` |
-| Cost rate | `harvest-<id>` | `harvest:users/<user_id>/cost_rates/<id>` |
+| Cost rate (an item of the person's `cost_rates`) | none | `harvest:users/<user_id>/cost_rates/<id>` |
 | Invoice | The invoice number as a slug | `harvest:invoices/<id>` |
 | Payment | `harvest-<id>` | `harvest:invoices/<invoice_id>/payments/<id>` |
 
@@ -144,6 +143,7 @@ The `origin` path is Harvest's own API resource name, so `harvest:time_entries/1
 | `billable` | `billable` | Unchanged |
 | `is_billed` | `billed` | Unchanged, on every entry, `true` or `false`. A field of the billing extension (`gitsheets.io/timesheet/time-entry-billing/v1`), which the imported timesheet's `time-entries` sheet adopts beside the core contract. Billed with no `invoice_id` (marked billed by hand) maps to `billed = true` with no `invoice`, which the extension defines as billed outside any invoice record. |
 | `invoice_id` | `invoice` | Billing extension. The ledger invoice's id; for an invoice that is not mapped (one with no lines), `harvest:invoices/<id>` |
+| `billable_rate`, on a billed entry | `billed_rate` | Billing extension. `amount` in cents, unchanged; `currency` is the entry's `client_currency`, or its client's. Only on entries with `is_billed = true` (below, *Billable rates*). |
 | `approval_status` | `x_harvest.approval_status` | Kept as an extension: approval is not in the contract |
 | `is_locked`, `locked_reason` | `x_harvest.is_locked`, `x_harvest.locked_reason` | Kept as an extension |
 | `started_time`, `ended_time` | `x_harvest.started_time`, `x_harvest.ended_time` | Wall-clock times with no date or zone, so they cannot become `start` and `end` |
@@ -154,9 +154,9 @@ The `origin` path is Harvest's own API resource name, so `harvest:time_entries/1
 
 | Harvest field | Where it is kept |
 | --- | --- |
-| `billable_rate` | Rebuilt as Rate records (below) |
+| `billable_rate`, on an entry that is not billed | The mirror, through `origin`. A later import carries it once the entry is billed (below). |
 | `rounded_hours`, `hours_without_timer` | The mirror, through `origin`. `rounded_hours` is never read: Harvest recomputes it from the account's current rounding setting, so it is not a fact about the entry. |
-| `cost_rate` | Cost rate records, built from `user-cost-rates`. The stamp is only checked against them (below). |
+| `cost_rate` | The person's `cost_rates`, built from `user-cost-rates`. The stamp is only checked against them (below). |
 | `task_assignment_hourly_rate`, `user_assignment_hourly_rate`, `budgeted`, `*_budget` | The mirror, through `origin`: today's assignment rates and budgets are out of scope |
 | `client_id`, `client_name`, `client_currency` | The project's `client`, and the client record |
 | `project_name`, `project_code`, `task_name`, `user_name`, `user_slug` | The project, task and person records |
@@ -188,7 +188,7 @@ The `origin` path is Harvest's own API resource name, so `harvest:time_entries/1
 | user `first_name` + `last_name`, `email`, `is_active` | person `name`, `email`, `active` | Name joined with a space |
 | user `timezone` | person `timezone` | Rails zone name to IANA. An unknown name is left out and kept in `x_harvest.timezone`. |
 | user `is_contractor`, `weekly_capacity` | `x_harvest.is_contractor`, `x_harvest.weekly_capacity_seconds` | Extension (Harvest keeps capacity in seconds) |
-| user `default_hourly_rate`, `cost_rate`, roles, permissions, avatar, calendar, telephone | (dropped) | Today's values only, and app settings. Cost rates come from the dated history instead. |
+| user `default_hourly_rate`, `cost_rate`, roles, permissions, avatar, calendar, telephone | (dropped) | Today's values only, and app settings. Cost rates come from the dated history instead (below). |
 | client `name`, `is_active` | client `name`, `active`; also a ledger `customers` record | |
 | client `currency`, `address` | `x_harvest.currency`, `x_harvest.address` | Extension |
 | project `name`, `code`, `is_active`, `starts_on`, `ends_on`, `is_billable` | `name`, `code`, `active`, `starts_on`, `ends_on`, `billable` | |
@@ -199,39 +199,38 @@ The `origin` path is Harvest's own API resource name, so `harvest:time_entries/1
 
 ## Billable rates
 
-Harvest stamps the rate it billed on each billable entry (`billable_rate`). The mapping rebuilds dated Rate records from those stamps:
+Harvest stamps a billable rate on each billable entry (`billable_rate`). It assigns rates by person, by task or by project, and any of those can change over time, so the stamps do not determine one set of rate rules. The mapping does not try to rebuild one. It creates no Rate records. Why: [0002](../../specs/decisions/0002-rate-on-the-invoice-line.md).
 
-- The scope comes from the project's `bill_by`: `Project` gives a project rate, `Tasks` a project-and-task rate, `People` a project-and-person rate. `none` gives no rate.
-- For each scope, a new Rate record starts on each date the stamped rate changes. On a day with several rates for one scope, the most frequent wins and the rest are counted as conflicts.
-- Amounts become whole cents.
+- **A billed entry keeps its stamp as data.** On an entry with `is_billed = true`, the stamp is copied unchanged into the billing extension's `billed_rate`: `amount` in cents, and `currency` from the entry's `client_currency` (or its client's). Harvest's invoice lines do not say which entries they cover, so this is the only record of the rate a billed entry was charged at.
+- **A stamp on time not yet billed is not carried.** Time not yet billed is priced from the Rate records an organisation keeps itself, and `billed_rate` is valid only on billed time. The stamp stays in the mirror; once Harvest bills the entry, the next import carries it.
+- **Rate records start empty.** They are the organisation's own price list for time not yet billed, not a reconstruction of history.
 
-The mapping then prices every billable entry with the Rate contract's resolution order and counts how often it gets Harvest's own stamp back (`rate_check_*` in the report). A billable entry with no stamp never makes a rate. The report counts whether the resolution order would still price it from another entry's stamp on the same scope (`rate_check_unstamped_billable_priced_by_resolution`) or leaves it unpriced (`rate_check_unstamped_billable_left_unpriced`).
-
-The rates on Harvest's project, assignment and user records are not used: they hold only today's value, while the stamps hold the history an invoice was built from. On a real account, today's value reproduced every stamp on projects billed by project or by task, but not about 1 in 16 stamps on projects billed by person.
+The report counts `billed_rate_carried`, `billed_entry_without_stamped_rate`, `stamped_rate_on_unbilled_entry_not_carried` and `stamped_rate_without_currency`.
 
 ### What the data cannot tell us about billable rates
 
-- **When a rate was agreed.** A rebuilt rate starts on the first day someone logged time at it. A change between two entries is dated at the later entry.
-- **The rate for time with no stamp.** A billable entry Harvest stamped no rate on gets none.
+- **The rules that set a rate.** A stamp says what one entry was charged at, not why. The rates on Harvest's project, assignment and user records hold only today's value.
+- **The rate of billed time with no stamp.** A billed entry Harvest stamped no rate on has no rate in the kit: its invoice's lines do not list it.
 - **History of a person's default rate.** Harvest keeps one (`/v2/users/{id}/billable_rates`), but the mirror does not export it, so the mapping does not read it.
 - **Rates by role.** A Harvest role is a name and a list of users, with no rate.
 
 ## Cost rates
 
-| Harvest | Cost rate | Transform |
+Harvest's cost-rate history becomes the `cost_rates` list on the mapped person, in Harvest id order:
+
+| Harvest | `cost_rates` item | Transform |
 | --- | --- | --- |
-| `id` | `id`, `origin` | `harvest-<id>`; `harvest:users/<user_id>/cost_rates/<id>` |
-| `user_id` | `person` | The person key of that user |
+| `id`, `user_id` | `origin`; the person it goes on | `harvest:users/<user_id>/cost_rates/<id>`; the person mapped from `user_id` |
 | `amount` | `amount` | Cents |
 | the company's `currency` | `currency` | Harvest's cost rates carry none. Without a company record no cost rate is mapped, and `cost_rate_without_account_currency` counts them. |
-| `start_date`, `end_date` | `starts_on`, `ends_on` | When present: Harvest's dated history, kept as it is |
+| `start_date`, `end_date` | `starts_on`, `ends_on` | When present: Harvest's dated history, kept as it is. The first has no `start_date`. |
 | `created_at`, `updated_at` | `x_harvest.*` | |
 
-Each time entry also carries the cost rate Harvest stamped on it when it was saved. The mapping looks up every entry's cost rate in the history and counts how often it gets the stamp back (`cost_check_*`). The history can be edited after the fact, so the two can disagree.
+Each time entry also carries the cost rate Harvest stamped on it when it was saved. The mapping looks up every entry's cost rate in the person's history and counts how often it gets the stamp back (`cost_check_*`). The history can be edited after the fact, so the two can disagree.
 
-## The rate lookup on every entry
+## The rates on every entry
 
-`report.json` has `rate_lookup`: for every mapped entry, what the lookup rule (`tools/rates.py`) gives. The billable rate is counted over billable entries, and the cost rate over all entries. Each lookup gives exactly one rate, none, or is ambiguous. `tools/check_rates.py` gives the same counts from the loaded timesheet.
+`report.json` has `rate_lookup`: for every mapped entry, what the rate rules (`tools/rates.py`) give. Billed entries are counted by where their rate comes from (the invoice line, which Harvest imports never have; the entry's `billed_rate`; or unknown). Billable entries not yet billed are counted by the billable lookup, which finds none, because the import makes no Rate records. Every entry is counted by its cost rate. It also counts the people with cost rates and their items. `tools/check_rates.py` gives the same counts from the loaded timesheet.
 
 ## Invoices
 
@@ -285,7 +284,8 @@ A payment whose invoice did not map (an invoice with no lines) is not mapped, an
 | `hours_not_whole_minutes` | Entries whose raw hours were rounded to a whole minute |
 | `billed_without_invoice` | Billed by hand in Harvest: `billed = true` and no `invoice` |
 | `locked_for_other_reasons` | Locked in Harvest by an archived project or a closed period, not by approval or billing; kept in `x_harvest.is_locked` |
-| `billable_entry_without_rate_snapshot` | Billable entries Harvest stamped no rate on; they get no Rate |
+| `billed_rate_carried`, `billed_entry_without_stamped_rate` | Billed entries that carry Harvest's stamped rate as `billed_rate`, and billed entries with no stamp (their rate is unknown) |
+| `stamped_rate_on_unbilled_entry_not_carried`, `stamped_rate_without_currency` | Stamps left out: the entry is not billed, or no currency was found for it |
 | `invoice_credit_notes_mapped` | Harvest invoices with a negative total, mapped as credit notes (`kind = "credit"`) |
 | `payment_invoice_not_mapped`, `payment_invoice_missing` | Payments left out: their invoice did not map, or is not in the mirror |
 | `payment_zero_amount`, `payment_negative_amount` | Payments carried with a zero amount, or a negative one (paid back on a credit note) |
