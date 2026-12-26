@@ -113,7 +113,7 @@ company/<account_id>.toml          (read for the account's currency)
 expenses/<YYYY>/<MM>/<id>.toml, estimates/<YYYY>/<id>.toml   (validated, not mapped yet)
 project-task-assignments/<project_id>/<id>.toml, project-user-assignments/<project_id>/<id>.toml   (today's rates; written by a full export, not by sync.sh)
 roles/   (not read)
-export-runs/<run_id>.toml   (one per export or sync run: the watermark sync.sh reads; the mapping dates the starting price list by the latest)
+export-runs/<run_id>.toml   (one per export or sync run: the watermark sync.sh reads; the mapping dates a rate changed on re-import by the latest)
 ```
 
 ## Keys
@@ -125,7 +125,7 @@ export-runs/<run_id>.toml   (one per export or sync run: the watermark sync.sh r
 | Project | The project name as a slug | `harvest:projects/<id>` |
 | Task | The task name as a slug | `harvest:tasks/<id>` |
 | Time entry | `harvest-<id>` | `harvest:time_entries/<id>` |
-| Rate (starting price list) | `harvest-p<project>[-t<task>\|-u<user>]-<yyyymmdd>` | `harvest:projects/<id>[/task_assignments/<id>\|/user_assignments/<id>]@<starts_on>` |
+| Rate (starting price list) | `harvest-p<project>[-t<task>\|-u<user>]`, plus `-<yyyymmdd>` for a rate changed on re-import | `harvest:projects/<id>[/task_assignments/<id>\|/user_assignments/<id>]`, plus `@<starts_on>` for a changed rate |
 | Cost rate (an item of the person's `cost_rates`) | none | `harvest:users/<user_id>/cost_rates/<id>` |
 | Invoice | The invoice number as a slug | `harvest:invoices/<id>` |
 | Payment | `harvest-<id>` | `harvest:invoices/<invoice_id>/payments/<id>` |
@@ -232,9 +232,9 @@ The rates Harvest is configured with today are copied, as they stand, into Rate 
 | `none` | none | |
 
 - **Active projects only.** An archived project gets none (`starting_rates_skipped_archived_project`). Every assignment of an active project is read, active or not.
-- **`starts_on` is the date of the latest export run** in the mirror (`export-runs`), never the clock. So these rates do not price time dated before that run; time imported unbilled from before it has no rate until the organisation adds one.
-- `currency` is the project's client's; `origin` names the project or assignment and the date.
-- **Re-import** with `--existing` adds a record only for a rate that changed since the latest existing one for the same vendor record (`starting_rate_unchanged_kept_existing`).
+- **No `starts_on`: since always.** That is how Harvest works: it would price the same unbilled time at its current rate today. A rate the organisation adds itself later carries its own `starts_on` and takes over from that date, by the lookup rule.
+- `currency` is the project's client's; `origin` names the project or assignment.
+- **Re-import** with `--existing` adds a record only for a rate that changed since the latest existing one for the same vendor record (`starting_rate_unchanged_kept_existing`). The changed rate starts on the date of the mirror's latest export run (`export-runs`), never the clock, and its `id` and `origin` end in that date.
 
 ## Project billing
 
@@ -265,7 +265,7 @@ Each time entry also carries the cost rate Harvest stamped on it when it was sav
 
 ## The rates on every entry
 
-`report.json` has `rate_lookup`: for every mapped entry, what the rate rules (`tools/rates.py`) give. Billed entries are counted by where their rate comes from (the invoice line, which Harvest imports never have; the entry's `billed_rate`; or unknown). Billable entries not yet billed are counted by the billable lookup over the starting price list, overall and on active projects (`billable_rate_on_active_projects`); time dated before the export run finds none. Every entry is counted by its cost rate. It also counts the people with cost rates and their items. `tools/check_rates.py` gives the same counts from the loaded timesheet.
+`report.json` has `rate_lookup`: for every mapped entry, what the rate rules (`tools/rates.py`) give. Billed entries are counted by where their rate comes from (the invoice line, which Harvest imports never have; the entry's `billed_rate`; or unknown). Billable entries not yet billed are counted by the billable lookup over the starting price list, overall and on active projects (`billable_rate_on_active_projects`). Every entry is counted by its cost rate. It also counts the people with cost rates and their items. `tools/check_rates.py` gives the same counts from the loaded timesheet.
 
 ## Invoices
 

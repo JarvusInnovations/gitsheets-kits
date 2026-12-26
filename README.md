@@ -130,7 +130,7 @@ $ python3 -I tools/check_done_through.py <repo> --from origin/main     # working
 
 ### Rates
 
-A Rate record says what one hour of billable time is charged at, from a date, for a scope. Rate records are the price list an organisation keeps for time not yet billed: a producer prices a draft invoice line from them. They are never used to price time already billed, and they are not rebuilt from the history of what was billed. Why: [0002](specs/decisions/0002-rate-on-the-invoice-line.md). An importer may seed the list with the rates the source is configured with today, copied as they stand; those also price only time not yet billed.
+A Rate record says what one hour of billable time is charged at, from a date, for a scope. Rate records are the price list an organisation keeps for time not yet billed: a producer prices a draft invoice line from them. They are never used to price time already billed, and they are not rebuilt from the history of what was billed. Why: [0002](specs/decisions/0002-rate-on-the-invoice-line.md). An importer may seed the list with the rates the source is configured with today, copied as they stand and with no `starts_on` (since always), as the source itself would apply them; those also price only time not yet billed, and a rate the organisation adds later takes over from its own `starts_on`.
 
 ```toml
 # rates/acme-website-rebuild-content-migration.toml
