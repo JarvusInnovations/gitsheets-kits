@@ -1,0 +1,9 @@
+amount = 100000
+currency = "USD"
+id = "2027-001-1"
+invoice = "2027-001"
+method = "ACH"
+notes = "Part payment"
+paid_on = "2027-02-20"
+recorded_at = "2027-02-21T10:15:00-05:00"
+reference = "ACH-0001"

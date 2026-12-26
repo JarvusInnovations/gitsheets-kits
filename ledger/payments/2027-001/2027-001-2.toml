@@ -1,0 +1,8 @@
+amount = 33250
+currency = "USD"
+id = "2027-001-2"
+invoice = "2027-001"
+method = "check"
+paid_on = "2027-03-01"
+recorded_at = "2027-03-01T16:40:00-05:00"
+reference = "1042"
