@@ -33,8 +33,10 @@ done
 up() { $AXI upsert "$1" --data "$2" >/dev/null; }
 
 cd "$work/timesheet"
-up people '{"id":"ana","name":"Ana Lima","email":"ana@example.org","timezone":"America/New_York"}'
-up people '{"id":"ben","name":"Ben Okafor","email":"ben@example.org","timezone":"Europe/London"}'
+# Each person carries their cost rates: what an hour of their time costs.
+# Ana's changes on 1 January 2027; Ben's has no dates, so it applies always.
+up people '{"id":"ana","name":"Ana Lima","email":"ana@example.org","timezone":"America/New_York","cost_rates":[{"amount":9000,"currency":"USD","starts_on":"2026-01-01"},{"amount":9500,"currency":"USD","starts_on":"2027-01-01","notes":"Annual review"}]}'
+up people '{"id":"ben","name":"Ben Okafor","email":"ben@example.org","timezone":"Europe/London","cost_rates":[{"amount":7000,"currency":"USD"}]}'
 
 up clients '{"id":"acme","name":"Acme Corporation"}'
 up clients '{"id":"riverside-library","name":"Riverside Library","active":false}'
@@ -49,22 +51,18 @@ up tasks '{"id":"meetings","name":"Meetings"}'
 up tasks '{"id":"admin","name":"Administration","billable":false}'
 up tasks '{"id":"content-migration","name":"Content migration","project":"acme-website-rebuild","billable":true}'
 
-# Rates, least to most specific. See README "Rates" for how one is chosen.
+# Rates, least to most specific: the price list for time not yet billed.
+# See README "Rates" for how one is chosen.
 up rates '{"id":"default","amount":15000,"currency":"USD","starts_on":"2026-01-01","notes":"Standard hourly rate"}'
 up rates '{"id":"ana","amount":17500,"currency":"USD","person":"ana","starts_on":"2026-01-01"}'
 up rates '{"id":"ana-2027","amount":18000,"currency":"USD","person":"ana","starts_on":"2027-01-06","notes":"Annual increase"}'
 up rates '{"id":"acme-website-rebuild","amount":16000,"currency":"USD","project":"acme-website-rebuild","starts_on":"2026-11-02","notes":"Agreed project rate"}'
 up rates '{"id":"acme-website-rebuild-content-migration","amount":12000,"currency":"USD","project":"acme-website-rebuild","task":"content-migration"}'
 
-# Cost rates: what an hour of each person's time costs. Ana's changes on
-# 1 January 2027; Ben's has no dates, so it applies always.
-up cost-rates '{"id":"ana","person":"ana","amount":9000,"currency":"USD","starts_on":"2026-01-01"}'
-up cost-rates '{"id":"ana-2027","person":"ana","amount":9500,"currency":"USD","starts_on":"2027-01-01","notes":"Annual review"}'
-up cost-rates '{"id":"ben","person":"ben","amount":7000,"currency":"USD"}'
-
 # Imported from another system and billed there: origin keeps the source id,
-# x_harvest keeps what the contract has no field for.
-up time-entries '{"id":"harvest-1000001","person":"ben","date":"2026-12-14","minutes":90,"project":"acme-support","task":"development","notes":"Imported example","billable":true,"billed":true,"invoice":"harvest:invoices/2000001","origin":"harvest:time_entries/1000001","x_harvest":{"approval_status":"approved","created_at":"2026-12-14T17:02:11Z","is_locked":true,"locked_reason":"Item Invoiced and Approved"}}'
+# billed_rate the rate that system recorded on it (its invoice lines do not
+# say which entries they bill), x_harvest what the contract has no field for.
+up time-entries '{"id":"harvest-1000001","person":"ben","date":"2026-12-14","minutes":90,"project":"acme-support","task":"development","notes":"Imported example","billable":true,"billed":true,"invoice":"harvest:invoices/2000001","billed_rate":{"amount":15000,"currency":"USD"},"origin":"harvest:time_entries/1000001","x_harvest":{"approval_status":"approved","created_at":"2026-12-14T17:02:11Z","is_locked":true,"locked_reason":"Item Invoiced and Approved"}}'
 # Minutes only.
 up time-entries '{"id":"01jgx3m4k8w5r7t2v9b6n0c1d3","person":"ana","date":"2027-01-04","minutes":180,"project":"acme-website-rebuild","task":"design","notes":"Homepage layout, second round","billable":true}'
 # With start and end.
@@ -79,6 +77,10 @@ up time-entries '{"id":"01jgzc5d7f9h1k3m5n7p9q1r3s","person":"ana","date":"2027-
 up time-entries '{"id":"01jh5k2m4n6p8q0r2s4t6v8w0x","person":"ana","date":"2027-01-07","minutes":60,"project":"acme-support","task":"development","notes":"Review contact form fix","billable":true}'
 # A correcting entry: half an hour of December was billed twice.
 up time-entries '{"id":"01jh5m7n9p1q3r5s7t9v1w3x5y","person":"ben","date":"2027-01-07","minutes":-30,"project":"acme-support","task":"development","billable":true,"corrects":"harvest-1000001","notes":"Correction: half an hour on 14 December was billed twice"}'
+
+# February, not billed yet: the next invoice prices these from the rates.
+up time-entries '{"id":"01jkb2c4d6e8f0g2h4j6k8m0n2","person":"ana","date":"2027-02-01","minutes":120,"project":"acme-website-rebuild","task":"design","notes":"Footer and navigation","billable":true}'
+up time-entries '{"id":"01jkb3d5f7g9h1j3k5m7n9p1q3","person":"ben","date":"2027-02-02","minutes":45,"project":"acme-support","task":"development","notes":"Update contact form copy","billable":true}'
 
 # Done through: Ana has finished her time up to the 5th; Ben up to the 8th,
 # a day with no entries, which counts as zero hours. Nothing is stated for
@@ -135,7 +137,8 @@ python3 -I "$here/tools/accept_invoice.py" . "$work/invoice.json" \
   | $CLI upsert time-entries - --message "accept invoice 2027-001" >/dev/null
 git checkout -q HEAD -- .
 
-for d in people clients projects tasks rates cost-rates time-entries time-entries-monthly time-entries-yearly done-through week-approvals; do
+rm -rf "${here:?}/timesheet/cost-rates"
+for d in people clients projects tasks rates time-entries time-entries-monthly time-entries-yearly done-through week-approvals; do
   rm -rf "${here:?}/timesheet/$d"
   cp -R "$work/timesheet/$d" "$here/timesheet/$d"
 done

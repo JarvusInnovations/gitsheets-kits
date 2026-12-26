@@ -10,6 +10,10 @@ person = "ben"
 project = "acme-support"
 task = "development"
 
+[billed_rate]
+amount = 15000
+currency = "USD"
+
 [x_harvest]
 approval_status = "approved"
 created_at = "2026-12-14T17:02:11Z"

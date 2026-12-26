@@ -1,0 +1,10 @@
+billable_minutes = 45
+configTree = "0c6169ca3b19ca7af2ccc02eeb03164ee80b9a03"
+date = 2027-02-01
+entries = 1
+minutes = 45
+person = "ben"
+sourceTree = "2184da6431cfa1a84977845ef576c6e2857a06ad"
+
+[minutes_by_project]
+acme-support = 45
