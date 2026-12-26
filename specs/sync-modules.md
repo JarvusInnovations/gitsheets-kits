@@ -66,14 +66,15 @@ them. Every command prints counts and messages, never credentials.
 | --- | --- | --- | --- |
 | mirror | `<mirror> <repo> --branch <branch> [options]` | Only that branch of that repository. | 0 brought up to date (also when nothing changed); 1 failed, and no run record was written, so the next run covers the same window; 2 usage. |
 | validate | `<validate> <repo> --branch <branch>` | Nothing. | 0 every record conforms; 1 some do not; 2 usage or tool error. |
-| map | `<map> <repo> <out-dir> --branch <ref> [--existing <dir>]` | Only `<out-dir>`. | 0 mapped; 1 refused (for example, the mirror does not validate), and nothing written; 2 usage. |
+| map | `<map> <repo> <out-dir> --branch <ref> [--source <name>] [--existing <dir>]` | Only `<out-dir>`. | 0 mapped; 1 refused (for example, the mirror does not validate), and nothing written; 2 usage. |
 | push | `<push> <workspace> --changes <file> --receipt <file> [--dry-run]` | The vendor, and the receipt. | 0 every change written; 1 failed, with the receipt listing what was written before the failure; 2 usage. |
 
 **Map output.** `<out-dir>/<sheet>.jsonl` for every sheet in `map.produces` (empty when there
 are no records), one JSON record per line, and `<out-dir>/skipped.jsonl`, one
 `{"ref": "<reference>", "reason": "<reason>"}` line per consumed mirror record the mapping
 left out. Other files, such as a report, are allowed. With `--existing <dir>` (a working tree),
-records whose `origin` is already there keep their ids.
+records whose `origin` is already there keep their ids. `--source` is the name the workspace
+gives the source, for writing references in the canonical spelling (default: the module id).
 
 ## The runner
 
@@ -93,7 +94,7 @@ records whose `origin` is already there keep their ids.
 | `init-mirror <module> <repo> [--branch <name>]` | Starts an empty mirror: a new root commit holding the module's sheet configs, on a new branch (default `mirror.branch`). Refuses a branch that exists. Writes no working tree. |
 | `mirror <module> <repo> [--branch <name>] [-- <options>]` | Runs the mirror step. |
 | `validate <module> <repo> --ref <commit-ish>` | Runs the validate step on any commit. |
-| `map <module> <repo> <out-dir> --ref <commit-ish> [--existing <dir>]` | Runs the map step on any commit. |
+| `map <module> <repo> <out-dir> --ref <commit-ish> [--source <name>] [--existing <dir>]` | Runs the map step on any commit. |
 | `reconcile <module> <workspace> --source <name> --mirror <commit-ish> [--branch <name>]` | Below, *Reconcile*. |
 | `push <module> <workspace> --source <name> --changes <file> [--branch <name>] [--mirror-branch <name>] [--dry-run]` | Below, *Push*. |
 | `check <workspace> [--branch <name>]` | Below, *Checks*: lineage, references and claims for every source, at the branch's tip. |
