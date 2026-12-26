@@ -1,0 +1,42 @@
+"$id" = "https://harvestapp.com/harvest/user-cost-rate/v1"
+"$schema" = "http://json-schema.org/draft-07/schema#"
+description = "One of a user's cost rates, what an hour of their time costs the account (GET /v2/users/{user_id}/cost_rates). A user's cost rates form a dated history: the first has no start_date (since always), the current one has no end_date, and each start_date is the day after the previous end_date. A cost rate carries no currency: it is in the account's currency (the company record). The record is the Harvest API v2 object as a sync mirrors it: nested objects flattened to parent_child keys (client.id becomes client_id), arrays kept as arrays of flattened objects, and fields the API returned as null left out. Only the fields a mapping reads are described here; every other field Harvest sends passes through unchecked."
+required = ["id", "user_id", "amount", "created_at", "updated_at"]
+title = "Harvest user cost rate"
+type = "object"
+
+[properties.amount]
+description = "The cost of one hour. A decimal amount in the record's currency, as Harvest sends it."
+type = "number"
+
+[properties.created_at]
+description = "When the record was created in Harvest. RFC 3339, in UTC."
+format = "date-time"
+type = "string"
+
+[properties.end_date]
+description = "The last day it applies, inclusive. Absent: until replaced. YYYY-MM-DD."
+format = "date"
+type = "string"
+
+[properties.id]
+description = "Harvest's numeric id of the cost rate."
+type = "integer"
+
+[properties.start_date]
+description = "The first day it applies. Absent: since always. YYYY-MM-DD."
+format = "date"
+type = "string"
+
+[properties.updated_at]
+description = "When the record last changed in Harvest. RFC 3339, in UTC."
+format = "date-time"
+type = "string"
+
+[properties.user_id]
+description = "Added by the mirror, not sent by Harvest in the cost rate: the Harvest id of the user it belongs to."
+type = "integer"
+
+[properties.user_slug]
+description = "Added by the mirror, not sent by Harvest: the slug of the user record, so a mirror can file cost rates by person."
+type = "string"
