@@ -238,7 +238,7 @@ invoice = doc(
     'invoice', 'Harvest invoice',
     ('One Harvest invoice (GET /v2/invoices), with its line items. The line items\' quantity, unit_price and '
      'amount are frozen when the invoice is made and are the authoritative billed amounts.'),
-    ['id', 'number', 'client_id', 'state', 'issue_date', 'due_date', 'currency', 'amount', 'tax_amount',
+    ['id', 'number', 'client_id', 'state', 'issue_date', 'due_date', 'currency', 'amount', 'due_amount', 'tax_amount',
      'tax2_amount', 'discount_amount', 'payment_term', 'line_items', 'created_at', 'updated_at'],
     {
         'id': hid('the invoice'),
@@ -254,6 +254,8 @@ invoice = doc(
         'period_end': date('Last day of the period billed.'),
         'currency': currency('The currency of every amount on the invoice.'),
         'amount': money('The invoice total, after discount and tax.'),
+        'due_amount': money('What is still owed: amount less the payments recorded against it. Negative when it was '
+                            'overpaid. Not zero on a closed invoice that was written off.'),
         'tax_amount': money('First tax.'),
         'tax2_amount': money('Second tax.'),
         'discount_amount': money('Discount taken off the line total.'),
@@ -321,10 +323,64 @@ estimate = doc(
     },
 )
 
+invoice_payment = doc(
+    'invoice-payment', 'Harvest invoice payment',
+    ('One payment recorded against a Harvest invoice (GET /v2/invoices/{invoice_id}/payments). It is in its '
+     'invoice\'s currency, which the payment does not repeat.'),
+    ['id', 'invoice_id', 'amount', 'paid_at', 'paid_date', 'created_at', 'updated_at'],
+    {
+        'id': hid('the payment'),
+        'invoice_id': {'type': 'integer', 'description': ('Added by the mirror, not sent by Harvest in the payment: '
+                                                          'the Harvest id of the invoice it was listed under.')},
+        'amount': money('The amount paid. Negative for money paid back on an invoice with a negative total (a '
+                        'credit note); zero occurs.'),
+        'paid_at': stamp('When it was paid, as Harvest records it.'),
+        'paid_date': date('The day it was paid.'),
+        'recorded_by': text('The name of the person who recorded it, as text: not a user id.'),
+        'recorded_by_email': text('That person\'s email address.'),
+        'notes': text('Notes on the payment.'),
+        'transaction_id': text('The payment processor\'s transaction id, when it has one.'),
+        'payment_gateway_id': ref('the payment gateway, for a payment made online'),
+        'payment_gateway_name': text('The payment gateway\'s name, for a payment made online.'),
+        **timestamps(),
+    },
+)
+
+user_cost_rate = doc(
+    'user-cost-rate', 'Harvest user cost rate',
+    ('One of a user\'s cost rates, what an hour of their time costs the account (GET /v2/users/{user_id}/cost_rates). '
+     'A user\'s cost rates form a dated history: the first has no start_date (since always), the current one has no '
+     'end_date, and each start_date is the day after the previous end_date. A cost rate carries no currency: it is in '
+     'the account\'s currency (the company record).'),
+    ['id', 'user_id', 'amount', 'created_at', 'updated_at'],
+    {
+        'id': hid('the cost rate'),
+        'user_id': {'type': 'integer', 'description': ('Added by the mirror, not sent by Harvest in the cost rate: the '
+                                                       'Harvest id of the user it belongs to.')},
+        'user_slug': text('Added by the mirror, not sent by Harvest: the slug of the user record, so a mirror can '
+                          'file cost rates by person.'),
+        'amount': money('The cost of one hour.'),
+        'start_date': date('The first day it applies. Absent: since always.'),
+        'end_date': date('The last day it applies, inclusive. Absent: until replaced.'),
+        **timestamps(),
+    },
+)
+
+company = doc(
+    'company', 'Harvest company',
+    'The Harvest account\'s settings (GET /v2/company), one record. A mapping reads only its currency.',
+    ['currency'],
+    {
+        'account_id': {'type': 'integer', 'description': 'Added by the mirror, not sent by Harvest: the account\'s id.'},
+        'currency': currency('The account\'s currency: the currency of amounts that carry none, such as cost rates.'),
+    },
+)
+
 out = sys.argv[1]
 os.makedirs(out, exist_ok=True)
 for n, d in [('time-entry', time_entry), ('user', user), ('client', client), ('project', project),
-             ('task', task), ('invoice', invoice), ('expense', expense), ('estimate', estimate)]:
+             ('task', task), ('invoice', invoice), ('expense', expense), ('estimate', estimate),
+             ('invoice-payment', invoice_payment), ('user-cost-rate', user_cost_rate), ('company', company)]:
     with open(os.path.join(out, f'harvest-{n}.v1.json'), 'w') as fh:
         json.dump(d, fh, indent=2, sort_keys=True)
         fh.write('\n')
