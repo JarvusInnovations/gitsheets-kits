@@ -1,6 +1,6 @@
 # Payments and rates
 
-What must be true of the ledger's payment records, of the rate contracts a ledger prices time with, and of how Harvest's payment and cost-rate records map into them. The README describes the kits for people adopting them; this file is the contract the implementation is checked against.
+What must be true of the ledger's payment records, of the rate contracts a ledger prices time with, of how a project says it is billed, and of how Harvest's payment, rate, cost-rate and project records map into them. The README describes the kits for people adopting them; this file is the contract the implementation is checked against.
 
 ## Payment: `gitsheets.io/ledger/payment/v1`
 
@@ -43,7 +43,7 @@ Three facts about money per hour, each with one home:
 
 What an hour of billable time is charged at. Unchanged by this spec: `id`, `amount`, `currency` required; scope `project`, `task`, `person`, each optional; `starts_on`, `ends_on`, `notes` and `origin` optional.
 
-Rate records are the price list an organisation maintains itself, looking forward. A producer prices a draft line for time not yet billed from them. Nothing prices time that is already billed from Rate records, and they are not reconstructed from the history of what was billed: an importer creates none. Why: [0002](decisions/0002-rate-on-the-invoice-line.md).
+Rate records are the price list an organisation maintains itself, looking forward. A producer prices a draft line for time not yet billed from them. Nothing prices time that is already billed from Rate records, and they are never reconstructed from the history of what was billed. Why: [0002](decisions/0002-rate-on-the-invoice-line.md). An importer may seed the list with the rates the source is configured with today, copied as they stand (see *Harvest mapping*, *Starting price list*); those, too, price only time not yet billed.
 
 There is no `role` scope. The one vendor whose data shaped this kit has roles, but a role there is only a name and a list of people. Roles carry no rate, so nothing in the data needs a role scope.
 
@@ -88,6 +88,22 @@ To find the rate that applied on date *D* to time by person *P* on project *J*, 
 A billable rate prices billable time that is not yet billed. A lookup for any entry still has an answer, but nothing charges billed or non-billable time with it.
 
 `tools/check_rates.py` applies this rule to every time entry in a timesheet and counts the outcomes for billable rates (over billable entries not yet billed) and cost rates (over all entries).
+
+## Project billing: `billing` on `gitsheets.io/timesheet/project/v1`
+
+How a project is billed is an optional `billing` table on the project record. The project contract changes in place at `v1`.
+
+| Field | Required | What it is |
+| --- | --- | --- |
+| `billing.method` | yes, in the table | `hourly`: billable time is priced from Rate records by the lookup rule; which rate applies is the lookup's job, so a source's modes of billing by project, by task or by person are all `hourly`. `fixed_fee`: the project is billed a fixed fee, an invoice line a person adds; time is not priced. `none`: the project is not billed from time. |
+| `billing.fee` | no | On `fixed_fee` only: the fee, as `amount` (integer minor units, zero or more) and `currency`. Absent on any other method. |
+| `billing.budget` | no | Either `minutes` (whole minutes, zero or more) or `amount` and `currency`, exactly one of the two, and `period`: `project` (the whole project) or `month` (resets each month). Nothing finer. |
+
+**`billing.method` and `billable`.** The project's `billable` is the default for new entries on it. `hourly` and `fixed_fee` require `billable = true`; the contract refuses either with `billable` false or absent. `none` goes with either value: with `billable = false` the project's time is not billable at all; with `billable = true` its time may be marked billable but is not invoiced from time (it is billed by hand). A project with no `billing` table states no method, and a producer treats it as `hourly`.
+
+`fee` is optional on `fixed_fee`, not required, because a real mirror holds a fixed-fee project with no fee recorded.
+
+**The reference producer** (`tools/draft_invoices.py`) drafts lines from unbilled billable time, priced by Rate records, only on `hourly` projects (and projects with no `billing`). On a `fixed_fee` project it drafts no time lines: the fee is an invoice line a person adds. On a `none` project it drafts nothing. It counts the billable time it skipped on each.
 
 ## The rate of billed time
 
@@ -137,8 +153,10 @@ It also counts the billed entries by where their rate resolves from: an invoice 
 | `invoice-payments` | `harvestapp.com/harvest/invoice-payment/v1` | `GET /v2/invoices/{id}/payments`, with the mirror's `invoice_id` |
 | `user-cost-rates` | `harvestapp.com/harvest/user-cost-rate/v1` | `GET /v2/users/{id}/cost_rates`, with the mirror's `user_id` and `user_slug` |
 | `company` | `harvestapp.com/harvest/company/v1` | `GET /v2/company`, for the account's currency |
+| `project-task-assignments` | `harvestapp.com/harvest/project-task-assignment/v1` | `GET /v2/projects/{id}/task_assignments`, written by a full export |
+| `project-user-assignments` | `harvestapp.com/harvest/project-user-assignment/v1` | `GET /v2/projects/{id}/user_assignments`, written by a full export |
 
-They are thin, like the other eight. A payment requires `id`, `invoice_id`, `amount`, `paid_at`, `paid_date`, `created_at` and `updated_at`. A cost rate requires `id`, `user_id`, `amount`, `created_at` and `updated_at`. `start_date` and `end_date` are optional. The company record requires only `currency`. The invoice contract gains `due_amount`, required, because the vendor always sends it and the payment check reads it.
+They are thin, like the other eight. A payment requires `id`, `invoice_id`, `amount`, `paid_at`, `paid_date`, `created_at` and `updated_at`. A cost rate requires `id`, `user_id`, `amount`, `created_at` and `updated_at`. `start_date` and `end_date` are optional. The company record requires only `currency`. The invoice contract gains `due_amount`, required, because the vendor always sends it and the payment check reads it. A task assignment requires `id`, `project_id`, `task_id`, `is_active`, `created_at` and `updated_at`, with `hourly_rate` optional; a user assignment requires the same with `user_id` in place of `task_id`, and `use_default_rates`. The project contract types `budget_by`, `budget`, `cost_budget`, `budget_is_monthly`, `fee` and `hourly_rate`, and the user contract `default_hourly_rate`, all optional.
 
 ### Payments
 
@@ -173,7 +191,7 @@ Items are listed in Harvest id order. Without a company record the mapping has n
 
 ### Billable rates
 
-Harvest stamps a billable rate (`billable_rate`) on each billable entry, and assigns it by person, by task or by project, any of which can change over time. The mapping does not rebuild rate rules from the stamps. It creates no Rate records.
+Harvest stamps a billable rate (`billable_rate`) on each billable entry, and assigns it by person, by task or by project, any of which can change over time. The mapping does not rebuild rate rules from the stamps.
 
 | Harvest | Time entry |
 | --- | --- |
@@ -182,13 +200,44 @@ Harvest stamps a billable rate (`billable_rate`) on each billable entry, and ass
 
 A stamp on an entry that is not billed is not carried (see *The rate of billed time*). The mapping counts the billed entries that carry a rate, the billed entries with no stamp, the stamps on unbilled entries it left out, and stamps with no currency it could find.
 
+### Starting price list
+
+The rates Harvest is configured with today are copied, as they stand, into Rate records: the source's current configuration, not anything derived from stamps. They price only time not yet billed.
+
+| Project's `bill_by` | Rate record | From |
+| --- | --- | --- |
+| `Project` | scope `project` | the project's `hourly_rate` |
+| `Tasks` | scope `project` and `task` | each task assignment's `hourly_rate` |
+| `People` | scope `project` and `person` | each user assignment's `hourly_rate`; when the assignment has `use_default_rates = true`, the user's `default_hourly_rate` instead |
+| `none` | none | |
+
+- **Only active projects.** An archived project gets no rates; the mapping counts them. Every assignment of an active project is read, active or not, because unbilled time may sit on either.
+- `amount` is the rate in cents; `currency` is the project's client's currency.
+- `starts_on` is the date (UTC) of the latest export run in the mirror (`export-runs`, its `started_at`), never the clock. A mirror with no export run gets no rates, and that is counted. A rate with no value in Harvest gives no record, and is counted.
+- `id` is `harvest-p<project>[-t<task>|-u<user>]-<yyyymmdd>`; `origin` names the vendor record and the date: `harvest:projects/<id>[/task_assignments/<id>|/user_assignments/<id>]@<starts_on>`.
+- **Re-import.** With `--existing`, when the latest existing rate for the same vendor record has the same amount, no new record is made. A changed rate gets a new record from the new export run's date, and the old one is kept.
+
+### Project billing
+
+| Harvest | Project |
+| --- | --- |
+| `is_fixed_fee = true` | `billing.method = "fixed_fee"`; `billing.fee` from `fee`, in cents, in the company's currency. With no `fee`, no `billing.fee`, counted. |
+| otherwise `bill_by` `Project`, `Tasks` or `People` | `billing.method = "hourly"` |
+| otherwise `bill_by` `none` | `billing.method = "none"` |
+| `budget_by = "project"` | `billing.budget.minutes`: `budget` hours times 60, rounded half up |
+| `budget_by = "project_cost"` | `billing.budget.amount`: `cost_budget` in cents, in the company's currency |
+| `budget_is_monthly` | `billing.budget.period`: `month` when true, else `project` |
+| `bill_by`, `is_fixed_fee`, `budget_by`; for `budget_by` `person`, `task` or `task_fees`, also `budget` and `cost_budget`; for `project_cost`, `cost_budget_include_expenses` | `x_harvest`, unchanged |
+
+Per-person, per-task and task-fee budgets do not fit the kit's budget, so they stay in `x_harvest` as Harvest recorded them. A project whose method would contradict its `billable` gets no `billing` table, and is counted. A budget whose value is missing is left out and counted.
+
 ### Sync
 
 `sync.sh` fetches the two child sheets with GET requests only: the payments of every invoice the run fetched, and the cost rates of every user the mirror holds or the run fetched. Their totals and changes go into the run record like any sheet's. `--dry-run`, the stub mode and the watermark work as before. The company record is not synced, and `--reconcile` does not cover the child sheets.
 
 ## What the vendor data cannot tell us
 
-- **Billable rate rules.** The project's `hourly_rate`, the task and user assignments' `hourly_rate` and the user's `default_hourly_rate` hold only today's value. Harvest keeps a dated history of a person's default billable rate (`/v2/users/{id}/billable_rates`), but the mirror does not export it. The stamp on each entry says what that entry was charged at, not the rule that set it, so the kit's own Rate records start empty.
+- **Billable rate history.** The project's `hourly_rate`, the task and user assignments' `hourly_rate` and the user's `default_hourly_rate` hold only today's value, so the starting price list starts on the export run's date. Harvest keeps a dated history of a person's default billable rate (`/v2/users/{id}/billable_rates`), but the mirror does not export it. The stamp on each entry says what that entry was charged at, not the rule that set it.
 - **The rate of billed time with no stamp.** A billed entry Harvest stamped no rate on has no rate in the kit: its invoice's lines do not list it.
 - **Rates by role.** Roles carry no rates.
 - **The cost rate's currency.** Harvest's cost rates carry none. They are in the account's currency.
