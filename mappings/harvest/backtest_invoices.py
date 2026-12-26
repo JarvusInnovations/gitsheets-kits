@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Back-test the mapped invoices against Harvest's, and against time and rates.
+"""Back-test the mapped invoices against Harvest's, and against time and its billed rates.
 
 Reads an imported timesheet repository and ledger repository (load.sh output)
 and prints counts and shares only: no names, no amounts.
@@ -15,9 +15,12 @@ and prints counts and shares only: no names, no amounts.
 
 2. Drafting from time (with --all, or per --month): for each real invoice it
    drafts from exactly the time entries Harvest billed on it (each entry names
-   its invoice), with every combination of grouping (project, project-task,
-   person, entry, all) and per-entry rounding (none, or up to 6, 15 or 30
-   minutes), and classifies it:
+   its invoice), each priced at its billed rate (tools/rates.py, BilledRates:
+   the invoice line that lists it, else its billed_rate; an entry whose rate
+   is unknown is left out). Billed time is never priced from Rate records. It
+   tries every combination of grouping (project, project-task, person, entry,
+   all) and per-entry rounding (none, or up to 6, 15 or 30 minutes), and
+   classifies it:
 
    - exact: some variant's total equals the real total
    - hours match, amount differs: the billed minutes equal the real invoice's
@@ -39,7 +42,8 @@ and prints counts and shares only: no names, no amounts.
    --all classifies every invoice once. --month takes the invoices that bill a
    billable entry dated in the month or whose period overlaps it, and also
    runs the blind test a producer would face: draft each customer's month from
-   all of its billable time and compare with the real invoices.
+   all of its billable time (billed time at its billed rate, unbilled time
+   from Rate records) and compare with the real invoices.
 """
 import argparse
 import collections
@@ -51,7 +55,8 @@ from decimal import Decimal, ROUND_HALF_UP
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..', '..', 'tools'))
 sys.path.insert(0, HERE)
-from draft_invoices import GROUPS, draft, load_timesheet, read_records  # noqa: E402
+from draft_invoices import GROUPS, build_invoices, load_timesheet, names_of, read_records  # noqa: E402
+from rates import BilledRates  # noqa: E402
 from check_payments import settlement  # noqa: E402
 from harvest_to_timesheet import Mirror, MirrorError  # noqa: E402
 
@@ -168,6 +173,28 @@ def payments_fidelity(invoices, payments, vendor_invoices, vendor_payments):
     return c
 
 
+def priced(ts, entries):
+    """(customer, entry, rate) for the billable entries among these: billed
+    time at its billed rate (BilledRates), time not yet billed from Rate
+    records. Entries with no customer or no rate are left out."""
+    client_of = {p['id']: p.get('client') for p in ts['projects']}
+    out = []
+    for e in entries:
+        if not e.get('billable') or not client_of.get(e.get('project')):
+            continue
+        if e.get('billed') is True:
+            r = ts['billed_rates'].resolve(e)[1]
+        else:
+            r = ts['rate_index'].resolve(e)
+        if r:
+            out.append((client_of[e['project']], e, r))
+    return out
+
+
+def redraft(ts, entries, date_from, date_to, group, round_up_minutes):
+    return build_invoices(priced(ts, entries), ts['names'], date_from, date_to, group, round_up_minutes)
+
+
 def classify(ts, invoices, by_invoice, iid, c, variant_hits):
     """Draft one real invoice from the entries Harvest billed on it; count its class."""
     r = invoices[iid]
@@ -185,8 +212,7 @@ def classify(ts, invoices, by_invoice, iid, c, variant_hits):
     matched = None
     for rnd in ROUNDINGS:
         for g in GROUPS:
-            drafts, _ = draft(dict(ts, entries=es), d_lo, d_hi, group=g, round_up_minutes=rnd,
-                              include_billed=True)
+            drafts = redraft(ts, es, d_lo, d_hi, g, rnd)
             if sum(dr['total'] for dr in drafts) == r['total']:
                 matched = (rnd, g)
                 break
@@ -216,13 +242,9 @@ def classify(ts, invoices, by_invoice, iid, c, variant_hits):
         if any(l['amount'] < 0 for l in r['lines']):
             reasons.append('negative line (discount or drawdown)')
         rates_used = {l.get('unit_amount') for l in hour_lines}
-        drafted_rates = set()
-        for e in es:
-            rr = ts['rate_index'].resolve(e)
-            if rr:
-                drafted_rates.add(rr['amount'])
+        drafted_rates = {r['amount'] for _c, _e, r in priced(ts, es)}
         if rates_used - drafted_rates:
-            reasons.append('a line rate no time entry was priced at (manual rate)')
+            reasons.append('a line rate no time entry was billed at (manual rate)')
         if r.get('tax'):
             reasons.append('tax')
         if not reasons:
@@ -245,8 +267,7 @@ def policy_hits(ts, invoices, by_invoice, real, c):
             es = by_invoice.get(iid, [])
             if not es:
                 continue
-            drafts, _ = draft(dict(ts, entries=es), '0000-01-01', '9999-12-31', group='project',
-                              round_up_minutes=rnd, include_billed=True)
+            drafts = redraft(ts, es, '0000-01-01', '9999-12-31', 'project', rnd)
             hits += sum(d['total'] for d in drafts) == invoices[iid]['total']
         c[f'policy_round_up_{rnd}m_exact'] = hits
 
@@ -256,6 +277,7 @@ def print_drafting(label, c, variant_hits, blind=True):
     print(f'== {label}: {n} real invoices' + (f' ({c["found_by_time_entries"]} found by their time entries, '
                                                f'{c["found_by_period_only"]} by period only)' if blind else ''))
     print(f'  exact total from time x rate:      {pct(c["exact"], n)}')
+    print(f'  billed entries with no known rate: {c["billed_entries_rate_unknown"]}')
     print(f'  hours match, amount differs:       {pct(c["hours_match_amount_differs"], n)}')
     print(f'  hours differ:                      {pct(c["hours_differ"], n)}')
     print(f'  not from time at all:              {pct(c["not_from_time"], n)}')
@@ -300,6 +322,9 @@ def main():
 
     ts = load_timesheet(a.timesheet)
     invoices = {r['id']: r for r in read_records(a.ledger, 'invoices')}
+    ts['billed_rates'] = BilledRates(invoices.values())
+    ts['names'] = names_of(ts)
+    unknown = sum(1 for e in ts['entries'] if e.get('billed') is True and ts['billed_rates'].resolve(e)[1] is None)
     by_invoice = collections.defaultdict(list)
     for e in ts['entries']:
         if e.get('invoice') in invoices:
@@ -331,6 +356,7 @@ def main():
         variant_hits = collections.Counter()
         real = sorted(invoices)
         c['real_invoices'] = len(real)
+        c['billed_entries_rate_unknown'] = unknown
         for iid in real:
             classify(ts, invoices, by_invoice, iid, c, variant_hits)
         policy_hits(ts, invoices, by_invoice, real, c)
@@ -346,6 +372,8 @@ def main():
         real = sorted(referenced | by_period)
         c = collections.Counter()
         c['real_invoices'] = len(real)
+        c['billed_entries_rate_unknown'] = sum(1 for e in month_entries if e.get('billed') is True
+                                              and ts['billed_rates'].resolve(e)[1] is None)
         c['found_by_time_entries'] = len(referenced)
         c['found_by_period_only'] = len(by_period - referenced)
         variant_hits = collections.Counter()
@@ -359,8 +387,7 @@ def main():
             real_by_customer[invoices[iid]['customer']] += invoices[iid]['total']
         customers = set(real_by_customer)
         for rnd in ROUNDINGS:
-            drafts, skipped = draft(dict(ts, entries=month_entries), lo, hi, group='project-task',
-                                    round_up_minutes=rnd, include_billed=True)
+            drafts = redraft(ts, month_entries, lo, hi, 'project-task', rnd)
             drafted_by_customer = {d['customer']: d['total'] for d in drafts}
             customers = set(real_by_customer) | set(drafted_by_customer)
             c['blind_customers'] = len(customers)
