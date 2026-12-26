@@ -54,11 +54,11 @@ task = "design"
 
 ### How each part works
 
-**Time is counted in whole minutes.** One hour is `60`, a quarter hour is `15`. Whole numbers add up exactly. Apps show hours; the file keeps minutes. An importer from a tracker that keeps finer figures rounds each entry to the nearest minute (Harvest's hundredths of an hour are 36 seconds each) and reports how far its totals moved. Why: [0004](specs/decisions/0004-time-in-whole-minutes.md).
+**Time is counted in whole minutes.** One hour is `60`, a quarter hour is `15`. Whole numbers add up exactly. Apps show hours; the file keeps minutes. An importer from a tracker that keeps finer figures rounds each entry to the nearest minute (Harvest's hundredths of an hour are 36 seconds each) and reports how far its totals moved. Not seconds or decimal hours, because nobody invoices by the second, and two-decimal hours settle onto whole minutes after one conversion.
 
-**Every entry names a project.** `project` is required, so all time can be totalled by project. `task` is optional. Why: [0005](specs/decisions/0005-project-required-task-optional.md).
+**Every entry names a project.** `project` is required. Not optional, because then some time could not be totalled by project. `task` is optional.
 
-**Every entry is finished.** `minutes` is always there and is never zero. A running timer is not an entry: the timer app keeps its own state while the clock runs and writes the entry when it stops. Why: [0002](specs/decisions/0002-finished-time-only-no-timers.md).
+**Every entry is finished.** `minutes` is always there and is never zero. A running timer is not an entry: the timer app keeps its own state while the clock runs and writes the entry when it stops. Not a running timer, because a running timer is an ancillary feature of an app's interface, not part of a timesheet record.
 
 **Start and end times are optional.** Many people enter "2 hours on Tuesday", so `minutes` is what counts. An app that knows when the work began and stopped can add `start` and `end`, with the time zone offset: `2027-01-05T22:30:00-05:00`. `minutes` can be less than end minus start, to leave out breaks. `end` needs a `start`. A `start` on its own only says when the work began.
 
@@ -68,7 +68,7 @@ task = "design"
 
 **Billable is a yes or no.** `billable = true` means this time may be charged to a client. What it is charged at lives in Rate records, never on the entry.
 
-**Corrections are new entries.** To fix time that should not be edited any more (finished, or billed), add a new entry with negative `minutes` and `corrects` set to the id of the entry it fixes. Negative minutes are only for corrections like this. `corrects` is recommended but not required, because time imported from elsewhere may carry corrections with no link. Why: [0006](specs/decisions/0006-negative-minutes-carried.md).
+**Corrections are new entries.** To fix time that should not be edited any more (finished, or billed), add a new entry with negative `minutes` and `corrects` set to the id of the entry it fixes. Negative minutes are only for corrections like this. `corrects` is recommended but not required, because time imported from elsewhere may carry corrections with no link. Negative minutes are not refused, because a real mirror of years of entries held a small number of negative entries, some slips and some deliberate credits against earlier time, and refusing them would lose real records; an importer may still be told to refuse them.
 
 **Billing is an extension, not part of the entry.** The time-entry contract says who worked, when, how long, on what. Whether the time has been billed is a fact about billing, so it lives in a separate, optional contract, `gitsheets.io/timesheet/time-entry-billing/v1`, that a sheet adopts beside the core one:
 
@@ -85,7 +85,7 @@ gitsheets checks every record against both contracts. The extension adds two fie
 
 A billed entry is not edited; fix it with a correcting entry. A sheet that does not track billing leaves the extension out, and the names `billed` and `invoice` stay reserved for it.
 
-This is the pattern for any workflow that layers its own state onto time entries, such as approval or payroll export: a small contract of its own, adopted by the sheets that want it, so the core stays the same for everyone. Why: [0007](specs/decisions/0007-billing-as-an-extension-contract.md).
+This is the pattern for any workflow that layers its own state onto time entries, such as approval or payroll export: a small contract of its own, adopted by the sheets that want it, so the core stays the same for everyone. Why: [0001](specs/decisions/0001-billing-as-an-extension-contract.md).
 
 **Identity.** Every record has an `id` that never changes and is never reused. People, clients, projects and tasks use short readable ids (`ana`, `acme-website-rebuild`). Time entries use a generated id, normally a lowercase [ULID](https://github.com/ulid/spec). Time entries name their person, project and task by those ids, and gitsheets refuses an entry that names a record that does not exist.
 
@@ -154,7 +154,7 @@ task = "content-migration"
 7. person
 8. none (the default)
 
-Within one scope, the rate with the latest `starts_on` on or before the entry's date is the current one, and it applies unless its `ends_on` has passed. A newer rate replaces an older one from its own `starts_on`, whatever the older one's `ends_on` says. Two rates with the same scope and the same `starts_on` are a mistake in the data: the lookup is **ambiguous**, and a tool reports it instead of picking one. An entry with no matching rate has no price, and a producer leaves it off the invoice and reports it. The rule is in `tools/rates.py`, and stated precisely in `specs/payments-and-rates.md`. Why: [0009](specs/decisions/0009-rate-lookup-rule.md).
+Within one scope, the rate with the latest `starts_on` on or before the entry's date is the current one, and it applies unless its `ends_on` has passed. A newer rate replaces an older one from its own `starts_on`, whatever the older one's `ends_on` says. Two rates with the same scope and the same `starts_on` are a mistake in the data: the lookup is **ambiguous**, and a tool reports it instead of picking one. An entry with no matching rate has no price, and a producer leaves it off the invoice and reports it. The rule is in `tools/rates.py`, and stated precisely in `specs/payments-and-rates.md`.
 
 There is no rate per role. In the tracker this kit was tested against, a role is only a name and a list of people, and it carries no rate.
 
@@ -176,7 +176,7 @@ starts_on = "2027-01-01"
 
 - **Always one person.** Cost rates have no project or task scope.
 - **The same dates as billable rates.** For a person on a date, the current cost rate is the one with the latest `starts_on` on or before it, unless its `ends_on` has passed. Two with the same `starts_on` make the lookup ambiguous. With none, the cost is unknown.
-- **Its own sheet.** Cost rates are sensitive. They are kept in `cost-rates/<person>/`, never on the person record, so that review rules and code owners can cover them on their own. Anyone who can read the repository can read them: keep them in a separate repository when people who read the timesheet must not see them. Why: [0010](specs/decisions/0010-cost-rates-as-a-dated-history.md).
+- **Its own sheet.** Cost rates are sensitive. They are kept in `cost-rates/<person>/`, never on the person record, so that review rules and code owners can cover them on their own. Anyone who can read the repository can read them: keep them in a separate repository when people who read the timesheet must not see them.
 
 **What applied to this person, on this project, on this day.** `tools/check_rates.py` runs both lookups for every time entry and counts the outcomes: exactly one rate, none, or ambiguous. It exits 1 on an ambiguous lookup:
 
@@ -249,12 +249,12 @@ An **Invoice** is owned by a ledger, the one place that keeps every invoice and 
 | `kind`, `credits` | no | `invoice` (the default) or `credit`, for a credit note; on a credit note, the id of the invoice it offsets, when it offsets one. |
 
 - **Money is whole cents.** A line's `amount` is normally quantity times `unit_amount`, rounded half up. A line may be negative, for a discount or a prepayment drawn down.
-- **A credit note is an invoice record with `kind = "credit"`.** It is the document a customer receives when money goes back to them or what they owe goes down: its lines carry the negative amounts as issued, and its total is zero or less. `credits` names the invoice it offsets when there is one; a credit can also stand alone, such as a refund of unused prepaid funds. It is settled in the ledger like any invoice, by a refund or by applying it to another invoice. One field marks it, rather than a sign alone, so a zero-total document is never ambiguous and a negative total is never an error passed off as a credit. Why: [0008](specs/decisions/0008-credit-notes-use-kind-not-sign.md).
-- **"Paid" is not a status.** It is worked out from the payments that settle the invoice (below). Why: [0001](specs/decisions/0001-paid-is-derived-never-stored.md).
+- **A credit note is an invoice record with `kind = "credit"`.** It is the document a customer receives when money goes back to them or what they owe goes down: its lines carry the negative amounts as issued, and its total is zero or less. `credits` names the invoice it offsets when there is one; a credit can also stand alone, such as a refund of unused prepaid funds. It is settled in the ledger like any invoice, by a refund or by applying it to another invoice. Not a negative total alone, because then a zero-total document would be ambiguous and a negative total entered in error would pass as a credit.
+- **"Paid" is not a status.** It is worked out from the payments that settle the invoice (below).
 - **The PDF the customer received** is attached to the record as `invoice.pdf`, for example `invoices/acme/2027-001/invoice.pdf`.
 - **Lines live inside the invoice record**, not as records of their own. An invoice is written once and then frozen. Its lines have no life outside it, and its totals must agree with them in one place. The PDF belongs to the whole invoice. Time entries are separate records for the opposite reasons: many people write them at once, each is changed on its own, and they are summed across weeks.
 
-- **Which entries a line bills is optional.** A producer that builds lines from time knows which entries make up each line and records them in the line's `time_entries`. An import from a system that records only which invoice an entry was billed on (Harvest is one) leaves `time_entries` out: each entry names its invoice with the billing extension, and nothing ties it to a line. Lines have no ids of their own. Why: [0007](specs/decisions/0007-billing-as-an-extension-contract.md).
+- **Which entries a line bills is optional.** A producer that builds lines from time knows which entries make up each line and records them in the line's `time_entries`. An import from a system that records only which invoice an entry was billed on (Harvest is one) leaves `time_entries` out: each entry names its invoice with the billing extension, and nothing ties it to a line. Lines have no ids of their own. Why: [0001](specs/decisions/0001-billing-as-an-extension-contract.md).
 
 **Accepting an invoice.** When the ledger records an invoice as sent, every time entry named in its lines' `time_entries` gets the billing extension's `billed = true` and `invoice = <the invoice's id>`, in one commit. Nothing else in the timesheet changes. A draft changes nothing. Voiding the invoice reverses exactly that. `tools/accept_invoice.py` prints those changed entries for one `gitsheets upsert`:
 
@@ -355,7 +355,7 @@ Each is stored at `contracts/<name>.toml`.
 
 ### Vendor contracts
 
-A vendor's own record format is a contract too. Importing from a vendor takes three steps: a sync writes the vendor's records in the vendor's shape, losing nothing (a *mirror*); the mirror is validated against the vendor contracts; and a declared mapping turns those records into the contracts above. Vendor contracts are thin: the fields a mapping reads are typed, and required where the vendor always sends them, and every other field passes through. Why: [0003](specs/decisions/0003-vendor-formats-as-thin-contracts.md).
+A vendor's own record format is a contract too. Importing from a vendor takes three steps: a sync writes the vendor's records in the vendor's shape, losing nothing (a *mirror*); the mirror is validated against the vendor contracts; and a declared mapping turns those records into the contracts above. Vendor contracts are thin: the fields a mapping reads are typed, and required where the vendor always sends them, and every other field passes through. Not a mapping straight from the vendor's export, because the mirror should be validated exactly as exported before any mapping, so that mapping is a separate step that can be checked on its own.
 
 | Vendor | Contracts | Validate a mirror |
 | --- | --- | --- |
