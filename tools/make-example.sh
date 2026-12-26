@@ -41,9 +41,12 @@ up people '{"id":"ben","name":"Ben Okafor","email":"ben@example.org","timezone":
 up clients '{"id":"acme","name":"Acme Corporation"}'
 up clients '{"id":"riverside-library","name":"Riverside Library","active":false}'
 
-up projects '{"id":"acme-website-rebuild","name":"Website rebuild","client":"acme","code":"AC-104","billable":true,"starts_on":"2026-11-02"}'
-up projects '{"id":"acme-support","name":"Support retainer","client":"acme","billable":true}'
-up projects '{"id":"internal","name":"Internal","billable":false}'
+# How each project is billed: hourly from the rates, a fixed fee, or not
+# from time. A budget counts minutes or money, over the project or a month.
+up projects '{"id":"acme-website-rebuild","name":"Website rebuild","client":"acme","code":"AC-104","billable":true,"starts_on":"2026-11-02","billing":{"method":"hourly","budget":{"minutes":6000,"period":"project"}}}'
+up projects '{"id":"acme-support","name":"Support retainer","client":"acme","billable":true,"billing":{"method":"hourly","budget":{"amount":500000,"currency":"USD","period":"month"}}}'
+up projects '{"id":"acme-brand-refresh","name":"Brand refresh","client":"acme","billable":true,"billing":{"method":"fixed_fee","fee":{"amount":800000,"currency":"USD"}}}'
+up projects '{"id":"internal","name":"Internal","billable":false,"billing":{"method":"none"}}'
 
 up tasks '{"id":"design","name":"Design","billable":true}'
 up tasks '{"id":"development","name":"Development","billable":true}'

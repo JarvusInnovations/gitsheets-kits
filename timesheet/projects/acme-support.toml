@@ -2,3 +2,11 @@ billable = true
 client = "acme"
 id = "acme-support"
 name = "Support retainer"
+
+[billing]
+method = "hourly"
+
+[billing.budget]
+amount = 500000
+currency = "USD"
+period = "month"
