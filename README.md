@@ -85,7 +85,7 @@ gitsheets checks every record against both contracts. The extension adds two fie
 
 A billed entry is not edited; fix it with a correcting entry. A sheet that does not track billing leaves the extension out, and the names `billed` and `invoice` stay reserved for it.
 
-This is the pattern for any workflow that layers its own state onto time entries, such as approval or payroll export: a small contract of its own, adopted by the sheets that want it, so the core stays the same for everyone. Why: [0007](specs/decisions/0007-billing-as-an-extension-contract.md).
+This is the pattern for any workflow that layers its own state onto time entries, such as approval or payroll export: a small contract of its own, adopted by the sheets that want it, so the core stays the same for everyone. Why: [0001](specs/decisions/0001-billing-as-an-extension-contract.md).
 
 **Identity.** Every record has an `id` that never changes and is never reused. People, clients, projects and tasks use short readable ids (`ana`, `acme-website-rebuild`). Time entries use a generated id, normally a lowercase [ULID](https://github.com/ulid/spec). Time entries name their person, project and task by those ids, and gitsheets refuses an entry that names a record that does not exist.
 
@@ -254,7 +254,7 @@ An **Invoice** is owned by a ledger, the one place that keeps every invoice and 
 - **The PDF the customer received** is attached to the record as `invoice.pdf`, for example `invoices/acme/2027-001/invoice.pdf`.
 - **Lines live inside the invoice record**, not as records of their own. An invoice is written once and then frozen. Its lines have no life outside it, and its totals must agree with them in one place. The PDF belongs to the whole invoice. Time entries are separate records for the opposite reasons: many people write them at once, each is changed on its own, and they are summed across weeks.
 
-- **Which entries a line bills is optional.** A producer that builds lines from time knows which entries make up each line and records them in the line's `time_entries`. An import from a system that records only which invoice an entry was billed on (Harvest is one) leaves `time_entries` out: each entry names its invoice with the billing extension, and nothing ties it to a line. Lines have no ids of their own. Why: [0007](specs/decisions/0007-billing-as-an-extension-contract.md).
+- **Which entries a line bills is optional.** A producer that builds lines from time knows which entries make up each line and records them in the line's `time_entries`. An import from a system that records only which invoice an entry was billed on (Harvest is one) leaves `time_entries` out: each entry names its invoice with the billing extension, and nothing ties it to a line. Lines have no ids of their own. Why: [0001](specs/decisions/0001-billing-as-an-extension-contract.md).
 
 **Accepting an invoice.** When the ledger records an invoice as sent, every time entry named in its lines' `time_entries` gets the billing extension's `billed = true` and `invoice = <the invoice's id>`, in one commit. Nothing else in the timesheet changes. A draft changes nothing. Voiding the invoice reverses exactly that. `tools/accept_invoice.py` prints those changed entries for one `gitsheets upsert`:
 
