@@ -35,6 +35,10 @@ disagree. A record is frozen once accepted; a changed mind is a new record that 
 it. The rules are in
 [decisions-protocol.md](../.agents/skills/specops/references/decisions-protocol.md).
 
+A rule a record shaped links to it in one line ("Why: [0004](...)"), in the spec or README
+that states the rule. A contract file cannot carry that link, so a record that governs a
+contract is linked from the README's statement of the same rule.
+
 Records 0001 to 0010 were written after the fact, from the pull requests that made the
 decisions. Each one says so.
 
