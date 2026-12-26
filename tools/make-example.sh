@@ -56,6 +56,12 @@ up rates '{"id":"ana-2027","amount":18000,"currency":"USD","person":"ana","start
 up rates '{"id":"acme-website-rebuild","amount":16000,"currency":"USD","project":"acme-website-rebuild","starts_on":"2026-11-02","notes":"Agreed project rate"}'
 up rates '{"id":"acme-website-rebuild-content-migration","amount":12000,"currency":"USD","project":"acme-website-rebuild","task":"content-migration"}'
 
+# Cost rates: what an hour of each person's time costs. Ana's changes on
+# 1 January 2027; Ben's has no dates, so it applies always.
+up cost-rates '{"id":"ana","person":"ana","amount":9000,"currency":"USD","starts_on":"2026-01-01"}'
+up cost-rates '{"id":"ana-2027","person":"ana","amount":9500,"currency":"USD","starts_on":"2027-01-01","notes":"Annual review"}'
+up cost-rates '{"id":"ben","person":"ben","amount":7000,"currency":"USD"}'
+
 # Imported from another system and billed there: origin keeps the source id,
 # x_harvest keeps what the contract has no field for.
 up time-entries '{"id":"harvest-1000001","person":"ben","date":"2026-12-14","minutes":90,"project":"acme-support","task":"development","notes":"Imported example","billable":true,"billed":true,"invoice":"harvest:invoices/2000001","origin":"harvest:time_entries/1000001","x_harvest":{"approval_status":"approved","created_at":"2026-12-14T17:02:11Z","is_locked":true,"locked_reason":"Item Invoiced and Approved"}}'
@@ -117,6 +123,10 @@ out += b'trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n' % (len(o
 open(sys.argv[1], 'wb').write(out)
 PY
 $AXI attachment set invoices acme/2027-001 invoice.pdf --file "$work/invoice.pdf" >/dev/null
+# Paid in two parts. Settlement is derived from these, never stored.
+total=$(jq .total "$work/invoice.json")
+up payments '{"id":"2027-001-1","invoice":"2027-001","amount":100000,"currency":"USD","paid_on":"2027-02-20","recorded_at":"2027-02-21T10:15:00-05:00","method":"ACH","reference":"ACH-0001","notes":"Part payment"}'
+up payments "{\"id\":\"2027-001-2\",\"invoice\":\"2027-001\",\"amount\":$((total - 100000)),\"currency\":\"USD\",\"paid_on\":\"2027-03-01\",\"recorded_at\":\"2027-03-01T16:40:00-05:00\",\"method\":\"check\",\"reference\":\"1042\"}"
 git checkout -q HEAD -- .
 
 # 3. Accept it: mark the entries it bills, in one commit.
@@ -125,11 +135,11 @@ python3 -I "$here/tools/accept_invoice.py" . "$work/invoice.json" \
   | $CLI upsert time-entries - --message "accept invoice 2027-001" >/dev/null
 git checkout -q HEAD -- .
 
-for d in people clients projects tasks rates time-entries time-entries-monthly time-entries-yearly done-through week-approvals; do
+for d in people clients projects tasks rates cost-rates time-entries time-entries-monthly time-entries-yearly done-through week-approvals; do
   rm -rf "${here:?}/timesheet/$d"
   cp -R "$work/timesheet/$d" "$here/timesheet/$d"
 done
-for d in customers invoices; do
+for d in customers invoices payments; do
   rm -rf "${here:?}/ledger/$d"
   cp -R "$work/ledger/$d" "$here/ledger/$d"
 done
