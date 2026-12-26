@@ -1,0 +1,9 @@
+# Payments, filed under the invoice they were listed under
+# (GET /v2/invoices/{id}/payments; the mirror adds invoice_id).
+[gitsheet]
+root = 'invoice-payments'
+path = '${{ invoice_id }}/${{ id }}'
+
+[gitsheet.schema]
+type = 'object'
+required = ['invoice_id', 'id']

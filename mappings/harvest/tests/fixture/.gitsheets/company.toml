@@ -1,0 +1,8 @@
+# The account's settings (GET /v2/company), one record; the mirror adds account_id.
+[gitsheet]
+root = 'company'
+path = '${{ account_id }}'
+
+[gitsheet.schema]
+type = 'object'
+required = ['account_id']

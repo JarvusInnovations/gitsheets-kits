@@ -1,0 +1,9 @@
+# Cost rates, filed under the user they belong to
+# (GET /v2/users/{id}/cost_rates; the mirror adds user_id and user_slug).
+[gitsheet]
+root = 'user-cost-rates'
+path = '${{ user_slug }}/${{ id }}'
+
+[gitsheet.schema]
+type = 'object'
+required = ['user_slug', 'id']

@@ -1,0 +1,5 @@
+account_id = 100
+name = "Example Studio"
+currency = "USD"
+week_start_day = "Monday"
+wants_timestamp_timers = false

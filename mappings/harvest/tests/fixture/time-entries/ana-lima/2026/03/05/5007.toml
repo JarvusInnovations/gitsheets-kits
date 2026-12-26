@@ -11,6 +11,7 @@ client_id = 1
 task_assignment_id = 3003
 user_assignment_id = 4002
 billable = true
+cost_rate = 85.0
 billable_rate = 175.0
 approval_status = "approved"
 is_locked = true
