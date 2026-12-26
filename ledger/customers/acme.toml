@@ -1,2 +1,15 @@
+currency = "USD"
 id = "acme"
 name = "Acme Corporation"
+payment_terms_days = 30
+
+[billing_address]
+country = "US"
+lines = ["100 Example Street", "Suite 4"]
+locality = "Springfield"
+postal_code = "19000"
+region = "PA"
+
+[billing_contact]
+email = "ap@example.org"
+name = "Accounts Payable"

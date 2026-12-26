@@ -103,7 +103,10 @@ jq -c '.id = "2027-001" | .number = "2027-001" | .status = "sent"
        | .issued_on = "2027-02-01" | .due_on = "2027-03-03"
        | .notes = "Thank you. Payment is due within 30 days."' "$work/draft.jsonl" > "$work/invoice.json"
 cd "$work/ledger"
-up customers '{"id":"acme","name":"Acme Corporation"}'
+# Customers: who invoices bill. Each timesheet client is billed as the customer
+# with its own id, unless the client names another in customer.
+up customers '{"id":"acme","name":"Acme Corporation","billing_address":{"lines":["100 Example Street","Suite 4"],"locality":"Springfield","region":"PA","postal_code":"19000","country":"US"},"billing_contact":{"name":"Accounts Payable","email":"ap@example.org"},"payment_terms_days":30,"currency":"USD"}'
+up customers '{"id":"riverside-library","name":"Riverside Library","active":false}'
 $CLI upsert invoices "$work/invoice.json" >/dev/null
 python3 -I - "$work/invoice.pdf" <<'PY'
 # A one-page placeholder PDF standing in for the rendered invoice.
