@@ -14,7 +14,7 @@
 # 7. records that look odd but are allowed are accepted
 # 8. tools/check_done_through.py and its tests; tools/check_billing.py,
 #    tools/check_payments.py and tools/check_rates.py on the examples, and
-#    their tests
+#    their tests; tools/draft_invoices.py's tests
 # 9. the Harvest vendor contracts accept the Harvest fixture, and the mirror
 #    validator tallies broken records (tests/test_harvest_mirror.sh)
 # 10. the Harvest sync against canned API pages, with no network
@@ -119,6 +119,12 @@ refuse $T "end without start" time-entries \
 refuse $T "date not a calendar date" time-entries \
   '{"id":"bad-4","person":"ana","date":"2027-02-30","project":"acme-support","minutes":1}' || fail=1
 refuse $T "project without a name" projects '{"id":"no-name"}' || fail=1
+refuse $T "hourly billing on a project not marked billable" projects '{"id":"bad-proj-1","name":"x","billable":false,"billing":{"method":"hourly"}}' || fail=1
+refuse $T "fixed-fee billing with billable left out" projects '{"id":"bad-proj-2","name":"x","billing":{"method":"fixed_fee"}}' || fail=1
+refuse $T "a fee on a project billed hourly" projects '{"id":"bad-proj-3","name":"x","billable":true,"billing":{"method":"hourly","fee":{"amount":100,"currency":"USD"}}}' || fail=1
+refuse $T "a budget of both minutes and money" projects '{"id":"bad-proj-4","name":"x","billable":true,"billing":{"method":"hourly","budget":{"minutes":60,"amount":100,"currency":"USD","period":"project"}}}' || fail=1
+refuse $T "a budget with no period" projects '{"id":"bad-proj-5","name":"x","billable":true,"billing":{"method":"hourly","budget":{"minutes":60}}}' || fail=1
+refuse $T "a billing method outside the list" projects '{"id":"bad-proj-6","name":"x","billable":true,"billing":{"method":"retainer"}}' || fail=1
 refuse $T "rate without a currency" rates '{"id":"bad-rate-1","amount":15000}' || fail=1
 refuse $T "rate amount in dollars" rates '{"id":"bad-rate-2","amount":150.5,"currency":"USD"}' || fail=1
 refuse $T "rate currency in lowercase" rates '{"id":"bad-rate-3","amount":15000,"currency":"usd"}' || fail=1
@@ -163,6 +169,8 @@ accept() {
   if $AXI upsert "$sheet" --data "$data" >/dev/null 2>&1; then echo "$label: accepted"
   else echo "FAIL: $label refused"; return 1; fi
 }
+accept $T "not billed from time, though its time may be marked billable" projects '{"id":"ok-proj-1","name":"Pro bono","billable":true,"billing":{"method":"none"}}' || fail=1
+accept $T "a fixed fee with no fee recorded (as imported)" projects '{"id":"ok-proj-2","name":"Imported fixed fee","billable":true,"billing":{"method":"fixed_fee"}}' || fail=1
 accept $T "start without end (a plain fact)" time-entries \
   '{"id":"ok-1","person":"ana","date":"2027-01-08","project":"acme-support","minutes":15,"start":"2027-01-08T09:00:00-05:00"}' || fail=1
 accept $T "negative minutes without corrects" time-entries \
@@ -204,6 +212,8 @@ python3 -I "$here/tools/check_rates.py" "$here/timesheet" --ledger "$here/ledger
   && echo "check_rates.py: every example entry has a rate and a cost rate" || { echo "FAIL: check_rates on the example"; fail=1; }
 "$here/tests/test_check_rates.sh" | tail -1 | grep -q 'all tests passed' \
   && echo "check_rates.py: its tests pass" || { echo "FAIL: check_rates tests"; fail=1; }
+"$here/tests/test_draft_invoices.sh" | tail -1 | grep -q 'all tests passed' \
+  && echo "draft_invoices.py: its tests pass (project billing)" || { echo "FAIL: draft_invoices tests"; fail=1; }
 
 echo "== 9. the Harvest vendor contracts"
 "$here/tests/test_harvest_mirror.sh" | tail -1 | grep -q 'all tests passed' \

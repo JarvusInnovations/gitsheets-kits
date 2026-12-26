@@ -17,6 +17,10 @@ What goes on a draft:
   Correcting entries (negative minutes) are included and net out inside
   their line. Time already billed is never priced again: its rate is on the
   invoice line that billed it (tools/rates.py, BilledRates).
+- Only on projects billed hourly (billing.method = hourly, or no billing
+  stated). A fixed_fee project gets no time lines: its fee is an invoice line
+  a person adds. A none project gets nothing. The billable time skipped on
+  each is counted (entries and minutes) in the report.
 - Each entry is priced with the rate the Rate contract's resolution order
   picks for it (tools/rates.py). An entry with no rate, or whose rate is
   ambiguous, is left off and reported.
@@ -218,6 +222,12 @@ def draft(ts, date_from, date_to, customer=None, group='project-task', round_up_
             skipped['no_customer'] += 1
             continue
         if customer and client != customer:
+            continue
+        method = (projects[e['project']].get('billing') or {}).get('method', 'hourly')
+        if method != 'hourly':
+            label = 'fixed_fee_project' if method == 'fixed_fee' else 'project_not_billed_from_time'
+            skipped[label] += 1
+            skipped[label + '_minutes'] += e['minutes']
             continue
         outcome, r = rates.lookup(e)
         if not r:
