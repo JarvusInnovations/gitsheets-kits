@@ -1,0 +1,90 @@
+"$id" = "https://gitsheets.io/ledger/customer/v1"
+"$schema" = "http://json-schema.org/draft-07/schema#"
+description = "Who an invoice bills (gitsheets.io/ledger/invoice/v1 names it in customer), with the billing details an invoice needs. A timesheet client (gitsheets.io/timesheet/client/v1) may name the customer billed for its work; one that does not is billed as the customer with its own id. Fields not defined here are allowed; name your own with an x_ prefix (x_<namespace>_<name>, or a table x_<namespace>) so a later contract version can never collide with them."
+required = ["id", "name"]
+title = "Customer"
+type = "object"
+
+[properties.active]
+description = "False when the record is archived and should not be offered for new time. Absent means active."
+type = "boolean"
+
+[properties.billing_address]
+description = "Where invoices are addressed."
+required = ["lines"]
+type = "object"
+
+[properties.billing_address.properties.country]
+description = "ISO 3166-1 alpha-2 code in capitals (US)."
+pattern = "^[A-Z]{2}$"
+type = "string"
+
+[properties.billing_address.properties.lines]
+description = "Street lines, in order."
+minItems = 1
+type = "array"
+
+[properties.billing_address.properties.lines.items]
+minLength = 1
+type = "string"
+
+[properties.billing_address.properties.locality]
+description = "City or town."
+minLength = 1
+type = "string"
+
+[properties.billing_address.properties.postal_code]
+description = "Postal or ZIP code."
+minLength = 1
+type = "string"
+
+[properties.billing_address.properties.region]
+description = "State, province or region."
+minLength = 1
+type = "string"
+
+[properties.billing_contact]
+description = "Who receives invoices."
+minProperties = 1
+type = "object"
+
+[properties.billing_contact.properties.email]
+description = "Where invoices are sent."
+format = "email"
+type = "string"
+
+[properties.billing_contact.properties.name]
+description = "Their name."
+minLength = 1
+type = "string"
+
+[properties.currency]
+description = "The currency the customer is invoiced in by default: an ISO 4217 code in capitals (USD)."
+pattern = "^[A-Z]{3}$"
+type = "string"
+
+[properties.id]
+description = "Stable identifier, never renamed. Invoices name the customer by it."
+maxLength = 128
+minLength = 1
+pattern = "^[a-z0-9]+(-[a-z0-9]+)*$"
+type = "string"
+
+[properties.name]
+description = "Name to show and to print on an invoice."
+minLength = 1
+type = "string"
+
+[properties.notes]
+description = "Text for people."
+type = "string"
+
+[properties.origin]
+description = "Where this record came from, when it was created in another system: <system>:<that system's id>, for example harvest:time_entries/123 or toggl:time_entries/456. The part before the first colon names the system in lowercase; the rest is opaque to this contract. Leave it out for records created here. Importers use it to find a record again on re-import."
+pattern = '^[a-z][a-z0-9+.-]*:[^\s]+$'
+type = "string"
+
+[properties.payment_terms_days]
+description = "Days from issue to due date. A producer may use it to set due_on."
+minimum = 0
+type = "integer"

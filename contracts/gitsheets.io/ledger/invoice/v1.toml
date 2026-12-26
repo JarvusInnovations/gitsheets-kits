@@ -51,7 +51,7 @@ pattern = "^[A-Z]{3}$"
 type = "string"
 
 [properties.customer]
-description = "Who is billed: the id of a customer record in the ledger."
+description = "Who is billed: the id of a customer record in the ledger (gitsheets.io/ledger/customer/v1)."
 maxLength = 128
 minLength = 1
 pattern = "^[a-z0-9]+(-[a-z0-9]+)*$"
@@ -114,7 +114,7 @@ format = "date"
 type = "string"
 
 [properties.lines.items.properties.project]
-description = "The project this line bills, when there is one."
+description = "The project this line bills, when there is one: the id of a timesheet project (gitsheets.io/timesheet/project/v1), meaningful only where a timesheet is present."
 maxLength = 128
 minLength = 1
 pattern = "^[a-z0-9]+(-[a-z0-9]+)*$"
@@ -181,7 +181,7 @@ format = "date"
 type = "string"
 
 [properties.project]
-description = "The project the invoice is for, when it is for one."
+description = "The project the invoice is for, when it is for one: the id of a timesheet project (gitsheets.io/timesheet/project/v1), meaningful only where a timesheet is present."
 maxLength = 128
 minLength = 1
 pattern = "^[a-z0-9]+(-[a-z0-9]+)*$"
