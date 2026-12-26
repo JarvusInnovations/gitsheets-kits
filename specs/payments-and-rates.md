@@ -213,9 +213,9 @@ The rates Harvest is configured with today are copied, as they stand, into Rate 
 
 - **Only active projects.** An archived project gets no rates; the mapping counts them. Every assignment of an active project is read, active or not, because unbilled time may sit on either.
 - `amount` is the rate in cents; `currency` is the project's client's currency.
-- `starts_on` is the date (UTC) of the latest export run in the mirror (`export-runs`, its `started_at`), never the clock. A mirror with no export run gets no rates, and that is counted. A rate with no value in Harvest gives no record, and is counted.
-- `id` is `harvest-p<project>[-t<task>|-u<user>]-<yyyymmdd>`; `origin` names the vendor record and the date: `harvest:projects/<id>[/task_assignments/<id>|/user_assignments/<id>]@<starts_on>`.
-- **Re-import.** With `--existing`, when the latest existing rate for the same vendor record has the same amount, no new record is made. A changed rate gets a new record from the new export run's date, and the old one is kept.
+- **No `starts_on`: since always.** That is how the source works: it would price the same unbilled time at its current rate today. A rate the organisation adds itself later carries its own `starts_on` and takes over from that date, by the lookup rule.
+- `id` is `harvest-p<project>[-t<task>|-u<user>]`; `origin` names the vendor record: `harvest:projects/<id>[/task_assignments/<id>|/user_assignments/<id>]`. The export run is not read for a first import.
+- **Re-import.** With `--existing`, when the latest existing rate for the same vendor record has the same amount, no new record is made. A changed rate gets a new record with `starts_on` the date (UTC) of the mirror's latest export run (`export-runs`, its `started_at`), never the clock, so it takes over from that date and the old one is kept; `id` and `origin` then end in that date (`-<yyyymmdd>`, `@<starts_on>`). With no export run, a changed rate is not imported, and that is counted.
 
 ### Project billing
 
@@ -237,7 +237,7 @@ Per-person, per-task and task-fee budgets do not fit the kit's budget, so they s
 
 ## What the vendor data cannot tell us
 
-- **Billable rate history.** The project's `hourly_rate`, the task and user assignments' `hourly_rate` and the user's `default_hourly_rate` hold only today's value, so the starting price list starts on the export run's date. Harvest keeps a dated history of a person's default billable rate (`/v2/users/{id}/billable_rates`), but the mirror does not export it. The stamp on each entry says what that entry was charged at, not the rule that set it.
+- **Billable rate history.** The project's `hourly_rate`, the task and user assignments' `hourly_rate` and the user's `default_hourly_rate` hold only today's value, so the starting price list applies since always, as the source would apply it. Harvest keeps a dated history of a person's default billable rate (`/v2/users/{id}/billable_rates`), but the mirror does not export it. The stamp on each entry says what that entry was charged at, not the rule that set it.
 - **The rate of billed time with no stamp.** A billed entry Harvest stamped no rate on has no rate in the kit: its invoice's lines do not list it.
 - **Rates by role.** Roles carry no rates.
 - **The cost rate's currency.** Harvest's cost rates carry none. They are in the account's currency.
