@@ -250,7 +250,7 @@ An **Invoice** is owned by a ledger, the one place that keeps every invoice and 
 
 - **Money is whole cents.** A line's `amount` is normally quantity times `unit_amount`, rounded half up. A line may be negative, for a discount or a prepayment drawn down.
 - **A credit note is an invoice record with `kind = "credit"`.** It is the document a customer receives when money goes back to them or what they owe goes down: its lines carry the negative amounts as issued, and its total is zero or less. `credits` names the invoice it offsets when there is one; a credit can also stand alone, such as a refund of unused prepaid funds. It is settled in the ledger like any invoice, by a refund or by applying it to another invoice. One field marks it, rather than a sign alone, so a zero-total document is never ambiguous and a negative total is never an error passed off as a credit. Why: [0008](specs/decisions/0008-credit-notes-use-kind-not-sign.md).
-- **"Paid" is not a status.** It is worked out from the payments that settle the invoice (below). Why: [0001](specs/decisions/0001-paid-is-derived-never-stored.md).
+- **"Paid" is not a status.** It is worked out from the payments that settle the invoice (below).
 - **The PDF the customer received** is attached to the record as `invoice.pdf`, for example `invoices/acme/2027-001/invoice.pdf`.
 - **Lines live inside the invoice record**, not as records of their own. An invoice is written once and then frozen. Its lines have no life outside it, and its totals must agree with them in one place. The PDF belongs to the whole invoice. Time entries are separate records for the opposite reasons: many people write them at once, each is changed on its own, and they are summed across weeks.
 

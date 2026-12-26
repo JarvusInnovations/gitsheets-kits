@@ -27,7 +27,7 @@ Money follows the invoice contract exactly: integer minor units and a three-lett
 2. The payment's currency equals the invoice's currency.
 3. No payment applies to a `draft` or `void` invoice.
 
-**Settlement is derived.** For an invoice that is `sent`, *paid* is the sum of its payments' amounts and *balance* is `total` less *paid*. The invoice is **settled** when the balance is zero, **outstanding** when the balance has the same sign as `total`, and **overpaid** when it has the opposite sign. An invoice with total zero and no payments is settled. These states are computed, never stored. Why: [0001](decisions/0001-paid-is-derived-never-stored.md).
+**Settlement is derived.** For an invoice that is `sent`, *paid* is the sum of its payments' amounts and *balance* is `total` less *paid*. The invoice is **settled** when the balance is zero, **outstanding** when the balance has the same sign as `total`, and **overpaid** when it has the opposite sign. An invoice with total zero and no payments is settled. These states are computed, never stored.
 
 **Not modelled:** a payment split across several invoices (record one payment per invoice), processor fees, exchange between currencies, and write-offs. Writing off what is left of an invoice is not a payment. A write-off would be a credit note or a journal entry. A contract for journal entries does not exist yet.
 
