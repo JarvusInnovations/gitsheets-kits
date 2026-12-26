@@ -70,9 +70,3 @@ the line is enough.
   stamped when time is logged is not the rate it was billed at.
 - C lost because the invoice line already carries the list of entry ids, so the rate on the
   line is enough.
-
-## Revisit if
-
-- Invoice lines stop carrying the list of entries they bill.
-- A source system assigns rates by a single rule that does not change over time, so its
-  stamps would determine one rule set.
