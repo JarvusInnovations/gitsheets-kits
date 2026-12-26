@@ -11,7 +11,7 @@ difference between the two is a bug.
 | --- | --- |
 | The fields, types and required fields of each kind of record | The contracts in `contracts/`. They are rendered from `tools/build-contracts.py` and `tools/build-harvest-contracts.py`; edit those, then run `tools/vendor-contracts.sh`. |
 | Rules that shape every contract and sheet | `principles.md`. |
-| Rules beyond one record, lookups, and how a vendor maps in | A spec file in this folder, such as `payments-and-rates.md`. |
+| Rules beyond one record, lookups, and how a vendor maps in | A spec file in this folder, such as `payments-and-rates.md` or `customers.md`. |
 | The format explained for people adopting it | `README.md` and `mappings/harvest/README.md`. They must agree with the contracts and the specs. Where they disagree, the contract or the spec wins. |
 | Why an option was chosen over the others | A decision record in `decisions/`. |
 
