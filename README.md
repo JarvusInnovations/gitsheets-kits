@@ -16,11 +16,12 @@ There are two kits:
 | `contracts/` | The contracts, one file per kind of record, in the exact form gitsheets stores them. `contracts/harvestapp.com/` holds thin contracts for Harvest's own records. |
 | `timesheet/` | An example timesheet repository: settings, sample records, and monthly and yearly totals. |
 | `ledger/` | An example ledger repository holding its customers, one invoice drafted from the timesheet, and the two payments that settle it. |
-| `mappings/harvest/` | How Harvest data maps into these formats: keeping a mirror of Harvest's records up to date, validating it, the scripts that map it, and a back-test. |
+| `mappings/harvest/` | The Harvest sync module: keeping a mirror of Harvest's records up to date, validating it, the scripts that map it, and a back-test. |
+| `sync/` | The sync module interface: the manifest schema, the shared library and the runner that runs any module. |
 | `scripts/validate.sh` | Checks both examples with gitsheets, and shows that bad records are refused. |
 | `specs/`, `plans/` | What must be true of a contract and its mapping, and the record of each piece of work that built it. |
 | `tools/` | A reference invoice producer, the accept step, the done-through, billing, payment and rate checks, the rate rules, and scripts that rebuild the contracts and examples. |
-| `tests/` | Tests for those checks and the invoice producer, a markdown sheet implementing the time-entry contract, and the Harvest mirror validator. |
+| `tests/` | Tests for those checks and the invoice producer, a markdown sheet implementing the time-entry contract, the Harvest mirror validator, and the sync library and runner (with invented test-double modules in `tests/sync-modules/`). |
 
 ## The Timesheet format in plain language
 
@@ -91,7 +92,7 @@ This is the pattern for any workflow that layers its own state onto time entries
 
 **Identity.** Every record has an `id` that never changes and is never reused. People, clients, projects and tasks use short readable ids (`ana`, `acme-website-rebuild`). Time entries use a generated id, normally a lowercase [ULID](https://github.com/ulid/spec). Time entries name their person, project and task by those ids, and gitsheets refuses an entry that names a record that does not exist.
 
-**Where a record came from.** A record imported from another system keeps `origin`: the system name, a colon, and that system's id, such as `harvest:time_entries/1690432003`. Importing again finds the record by its `origin` and keeps its id, so a rename in the other system never moves or duplicates a record.
+**Where a record came from.** A record imported from another system keeps `origin`, a reference to the record it came from in that system's mirror (below, *Importing: sync modules*), such as `harvest:time_entries/1690432003`. Importing again finds the record by its `origin` and keeps its id, so a rename in the other system never moves or duplicates a record.
 
 **Tasks can be shared or belong to one project.** A task with no `project` can be used on any project. A task with a `project` belongs to that project only.
 
@@ -439,12 +440,33 @@ Each is stored at `contracts/<name>.toml`.
 
 ### Vendor contracts
 
-A vendor's own record format is a contract too. Importing from a vendor takes three steps: a sync writes the vendor's records in the vendor's shape, losing nothing (a *mirror*); the mirror is validated against the vendor contracts; and a declared mapping turns those records into the contracts above. Vendor contracts are thin: the fields a mapping reads are typed, and required where the vendor always sends them, and every other field passes through. Not a mapping straight from the vendor's export, because the mirror should be validated exactly as exported before any mapping, so that mapping is a separate step that can be checked on its own.
+A vendor's own record format is a contract too. Vendor contracts are thin: the fields a mapping reads are typed, and required where the vendor always sends them, and every other field passes through. Where a vendor publishes a schema for its records, the mirror's contracts are generated from it instead; only where it publishes none, as with Harvest, are they written by hand.
 
 | Vendor | Contracts | Validate a mirror |
 | --- | --- | --- |
 | Harvest | `harvestapp.com/harvest/{time-entry,user,client,project,task,invoice,expense,estimate,invoice-payment,user-cost-rate,company,project-task-assignment,project-user-assignment}/v1` | `mappings/harvest/validate-mirror.sh <repo> [--branch <name>]` |
 
-To bring a mirror up to date from the API (GET only, incremental by `updated_since`), see `mappings/harvest/sync.sh`.
+A sheet says it follows a contract with `implements = ['<name>']` in its settings, and every record it saves must then match the contract.
 
-See `mappings/harvest/README.md`. A sheet says it follows a contract with `implements = ['<name>']` in its settings, and every record it saves must then match the contract.
+## Importing: sync modules
+
+Importing from a vendor is the job of a **sync module**, one per vendor, in three steps that stay separate:
+
+1. **Mirror.** Write the vendor's records in the vendor's own shape, losing and interpreting nothing (a *mirror*), one sheet per kind of record.
+2. **Validate.** Check the mirror against the vendor contracts, exactly as exported.
+3. **Map.** Turn the mirror's records into the contracts above, on the working branch.
+
+Not a mapping straight from the vendor's export, because the mirror should be validated exactly as exported before any mapping, so that mapping is a separate step that can be checked on its own.
+
+A module is a folder with a manifest, `module.toml`, naming its vendor, its direction (`pull`, or `pull-push` for one that can write approved changes back), its mirror sheets and how their contracts come to exist, the kit sheets it produces, and its credentials by name only. Any module runs through one runner:
+
+```console
+$ python3 -I sync/run.py status harvest
+$ python3 -I sync/run.py mirror harvest <workspace> --branch mirror/harvest
+$ python3 -I sync/run.py reconcile harvest <workspace> --source harvest --mirror mirror/harvest
+$ python3 -I sync/run.py check <workspace>
+```
+
+**Mirrors live apart from human work.** A mirror is a line of commits only its module writes, conventionally on a branch `mirror/<vendor>` in the workspace's repository, and never merged into anything. The working branch (conventionally `data`) names each source in `.gitsheets/sources/<source>.toml` and pins the mirror commit it was last reconciled to. A *reconcile* commit brings the mapped records in and takes the mirror commit as an extra parent, with a `Reconciled: <source>=<commit>` trailer: the mirror's files never enter the working tree, but the history records which vendor state the working data came from, and the next reconcile finds what changed since by merge base. Records point at mirror records by source, sheet and key (`<source>:<sheet>:<key>`), never by path, and every mirror record a mapping consumes is claimed by exactly one working record or listed as skipped with a reason. `check` proves all of it from the working branch alone. Why: [0003](specs/decisions/0003-synced-data-on-mirror-commits-bound-by-lineage.md). The rules are in [specs/sync-modules.md](specs/sync-modules.md) and [specs/principles.md](specs/principles.md).
+
+The Harvest module is `mappings/harvest/`: see `mappings/harvest/README.md`, including how to move a workspace whose mirror is a repository of its own to a mirror in the workspace.

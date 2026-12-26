@@ -1,0 +1,18 @@
+{
+  "properties": {
+    "archived": {
+      "type": "boolean"
+    },
+    "display_name": {
+      "type": "string"
+    },
+    "id": {
+      "type": "integer"
+    }
+  },
+  "required": [
+    "id",
+    "display_name"
+  ],
+  "type": "object"
+}

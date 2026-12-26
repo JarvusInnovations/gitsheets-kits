@@ -1,0 +1,286 @@
+# Sync modules
+
+What must be true of a sync module, the module that connects one outside system to a
+workspace; of its manifest; of the runner and shared library every module uses; and of the
+Harvest module, the first one. The rules for mirrors and references are in
+[principles.md](principles.md), *Mirrors are dumb, and live apart from human work*. Why:
+[0003](decisions/0003-synced-data-on-mirror-commits-bound-by-lineage.md).
+
+## What a module is
+
+A sync module connects one outside system (the *vendor*) to a workspace in three steps that
+stay separate:
+
+1. **Mirror.** Write the vendor's records in the vendor's own shape, losing and interpreting
+   nothing, to a mirror line of commits.
+2. **Validate.** Check the mirror against schemas for the vendor's shape.
+3. **Map.** Turn mirror records into kit records, which a reconcile brings onto the working
+   branch.
+
+A `pull-push` module has a fourth step, **push**, which writes an approved set of changes back
+to the vendor (below, *Push*).
+
+A module is a directory holding a manifest, `module.toml`, and the commands its manifest
+names. A runner (a person, CI or a hosted service) runs any module through the same calling
+convention and exit codes, without knowing the vendor. The interface is language-neutral: a
+command is any executable. The Harvest module is shell and Python; a later module may be
+Node.
+
+Modules live at `mappings/<id>/`. The runner finds a module by id in the directories listed in
+`SYNC_MODULES_PATH` (colon-separated), then in `mappings/`.
+
+## The manifest
+
+`module.toml` is declarative TOML. It is checked against `sync/module.schema.json` (JSON
+Schema) by the runner before any command runs, and in CI. A manifest that does not conform is
+refused with exit 2.
+
+| Field | Required | What it is |
+| --- | --- | --- |
+| `interface` | yes | The version of this interface the module implements: `1`. |
+| `id` | yes | The module id, lowercase words joined by hyphens. Equals its directory name. |
+| `vendor` | yes | The vendor's domain, as in its contract names (`harvestapp.com`). |
+| `system` | no | The system name its older `origin` values start with (`harvest`), so the runner can read that spelling (below, *References*). |
+| `direction` | yes | Exactly `pull` or `pull-push`. |
+| `credentials` | no | The names of the environment variables holding its credentials, such as `["HARVEST_ACCESS_TOKEN"]`. Names only: upper-case letters, digits and `_`. Never values. The runner never reads them. |
+| `offline_stub` | no | The name of the environment variable that turns on the mirror step's offline stub mode. |
+| `commands.mirror`, `commands.validate`, `commands.map` | yes | Each an argument list. The first item is a path inside the module directory; the runner appends the arguments below. |
+| `commands.push` | `pull-push` only | The push command. A `pull` module must not have one: the schema refuses it, and the runner refuses to push for a `pull` module. |
+| `mirror.mode` | yes | `incremental` (each run asks the vendor for what changed since a watermark) or `full-replace` (each run writes every record the vendor returns). |
+| `mirror.watermark_sheet` | `incremental` only | The mirror sheet holding one run record per run, the watermark. |
+| `mirror.sheet_configs` | yes | A folder in the module holding the mirror's `.gitsheets/` sheet configs, used to start a new mirror. |
+| `mirror.branch` | no | The branch the module conventionally pushes its mirror to, `mirror/<vendor>`. A convenience only. |
+| `mirror.schemas.source` | yes | `hand-written` (thin contracts, because the vendor publishes no schema) or `generated` (from the vendor's published schema). |
+| `mirror.schemas.contracts` | yes | The folder holding the mirror's contracts, relative to the module. |
+| `mirror.schemas.generate` | `generated` only | The command that generates them from the vendor's schema. |
+| `mirror.sheets` | yes | One entry per mirror sheet: `name`, `contract`, `resource` (the vendor's resource path, with `{field}` for each parent id, such as `invoices/{invoice_id}/payments`), and `key` (the field holding the vendor's id, default `id`). |
+| `map.produces` | yes | The kit sheets the mapping writes, in load order, each with the `contract` that sheet implements. |
+| `map.consumes` | yes | The mirror sheets the mapping consumes, each with `claimed_by`: the working sheets whose records claim its records (below, *Claimed exactly once*). |
+
+## Calling convention
+
+Every command takes its arguments in this form, and may take more options of its own after
+them. Every command prints counts and messages, never credentials.
+
+| Step | Called as | Writes | Exit |
+| --- | --- | --- | --- |
+| mirror | `<mirror> <repo> --branch <branch> [options]` | Only that branch of that repository. | 0 brought up to date (also when nothing changed); 1 failed, and no run record was written, so the next run covers the same window; 2 usage. |
+| validate | `<validate> <repo> --branch <branch>` | Nothing. | 0 every record conforms; 1 some do not; 2 usage or tool error. |
+| map | `<map> <repo> <out-dir> --branch <ref> [--source <name>] [--existing <dir>]` | Only `<out-dir>`. | 0 mapped; 1 refused (for example, the mirror does not validate), and nothing written; 2 usage. |
+| push | `<push> <workspace> --changes <file> --receipt <file> [--dry-run]` | The vendor, and the receipt. | 0 every change written; 1 failed, with the receipt listing what was written before the failure; 2 usage. |
+
+**Map output.** `<out-dir>/<sheet>.jsonl` for every sheet in `map.produces` (empty when there
+are no records), one JSON record per line, and `<out-dir>/skipped.jsonl`, one
+`{"ref": "<reference>", "reason": "<reason>"}` line per consumed mirror record the mapping
+left out. Other files, such as a report, are allowed. With `--existing <dir>` (a working tree),
+records whose `origin` is already there keep their ids. `--source` is the name the workspace
+gives the source, for writing references in the canonical spelling (default: the module id).
+
+## The runner
+
+`python3 -I sync/run.py <command> ...`. Its exit codes are the same for every module:
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | Done. |
+| 1 | The step failed, or a check found failures. Nothing was moved. |
+| 2 | Usage error, unknown module, or a manifest that does not conform. |
+| 3 | A push was written but the re-mirror does not show it. |
+| 4 | Refused: a push for a `pull` module, or a change set with no approval. |
+
+| Command | What it does |
+| --- | --- |
+| `status <module> [<workspace> --source <name> [--branch <name>]]` | Prints the manifest's summary (direction, mirror mode, sheets, credential names). With a workspace, the commit the source is pinned to, whether it is reachable, and how many mirror commits the conventional branch holds past it. |
+| `init-mirror <module> <repo> [--branch <name>]` | Starts an empty mirror: a new root commit holding the module's sheet configs, on a new branch (default `mirror.branch`). Refuses a branch that exists. Writes no working tree. |
+| `mirror <module> <repo> [--branch <name>] [-- <options>]` | Runs the mirror step. |
+| `validate <module> <repo> --ref <commit-ish>` | Runs the validate step on any commit. |
+| `map <module> <repo> <out-dir> --ref <commit-ish> [--source <name>] [--existing <dir>]` | Runs the map step on any commit. |
+| `reconcile <module> <workspace> --source <name> --mirror <commit-ish> [--branch <name>]` | Below, *Reconcile*. |
+| `push <module> <workspace> --source <name> --changes <file> [--branch <name>] [--mirror-branch <name>] [--dry-run]` | Below, *Push*. |
+| `check <workspace> [--branch <name>]` | Below, *Checks*: lineage, references and claims for every source, at the branch's tip. |
+
+`--branch` names the working branch, default `data`. A commit-ish such as `--mirror
+mirror/harvest` is resolved to a commit id once, when the command starts; nothing stored
+names a branch. Where a step needs a branch name (gitsheets reads by branch), the runner
+points a temporary branch under `sync-tmp/` at the commit and deletes it afterwards.
+
+## Sources
+
+A source is a named mirror the working branch reconciles from. Its file is
+`.gitsheets/sources/<name>.toml` on the working branch:
+
+```toml
+module = "harvest"
+name = "harvest"
+reconciled = "<the mirror commit id>"
+
+[[skipped]]
+reason = "timer_running"
+ref = "harvest:time_entries/5003"
+```
+
+`name` is the file's name; `module` is the id of the module that feeds it; `reconciled` is the
+full id of the mirror commit the working data was last reconciled to. `skipped` lists the
+consumed mirror records the last reconcile's mapping left out, each with its reason, sorted by
+reference. Nothing in it names a remote or a branch. The first reconcile of a source writes
+the file.
+
+## Reconcile
+
+`reconcile` brings a mirror commit's mapped records onto the working branch, as one commit:
+
+1. Resolve `--mirror` to a commit id *M*, and read the source file at the working branch's
+   tip *W*. A source file naming another module is refused. If the file pins *M* already,
+   there is nothing to do: exit 0. If it pins a commit that is not an ancestor of *M*, refuse,
+   because the mirror was rewritten.
+2. Report what changed: the merge base of *W* and *M* (the last reconciled mirror commit, found
+   through the reconcile parents), and how many mirror files differ between it and *M*.
+3. Validate *M* with the module's validate step. A mirror that does not validate is refused.
+4. Map *M* with the module's map step, with `--existing` set to *W*'s tree, written to a
+   temporary folder (never the workspace's working tree).
+5. Load each produced sheet, in `map.produces` order, onto a temporary branch at *W*, with one
+   `gitsheets-axi upsert` per sheet. Every record is validated against the working sheet's
+   contracts and references. A produced sheet the working branch has no config for, or whose
+   config does not implement the declared contract, is refused.
+6. Write the source file, pinning *M*, with the mapping's skipped list.
+7. Run the reference and claims checks (below) on the result. A failure refuses the
+   reconcile.
+8. Write the reconcile commit with git plumbing: the loaded tree with the new source file,
+   parents *W* then *M*, and the trailer `Reconciled: <source>=<M>`. Move the working branch
+   from *W* to it (refused if the branch moved meanwhile) and delete the temporary branch.
+
+The workspace's index and working tree are never touched. The mirror's files never enter the
+working branch's tree: only the parent link is added. If the working branch is checked out,
+its files on disk are left as they were; bring them up to date with git. Records the vendor
+deleted are not deleted from the working branch; the reference check names any that now point
+at nothing.
+
+## Push
+
+A push is never automatic. It takes an explicitly approved set of changes, writes them to the
+vendor, and proves they landed by mirroring again.
+
+**The change set** is a JSON file:
+
+```json
+{
+  "source": "books",
+  "approved": {"by": "<who approved it>", "at": "<RFC 3339 time>", "working_commit": "<commit id>"},
+  "changes": [
+    {"op": "create", "sheet": "invoices", "fields": {"number": "2027-001", "total": 1000}},
+    {"op": "update", "sheet": "invoices", "key": "12", "fields": {"status": "sent"}}
+  ]
+}
+```
+
+`op` is `create` or `update`; `sheet` is a mirror sheet; `key` is the vendor id (required on
+an update); `fields` are vendor-shaped. `approved.working_commit` is the working commit the
+changes were approved at.
+
+**The runner refuses** with exit 4 a push for a `pull` module, and a change set with no
+`approved`, an `approved` missing `by`, `at` or `working_commit`, or a `working_commit` that is
+not on the working branch. It refuses with exit 2 a change set for another source, or a source
+whose file names another module.
+
+**Then:**
+
+1. It runs the module's push command with `--changes` and a `--receipt` file. The command
+   writes the changes to the vendor and one receipt line per change written:
+   `{"op", "sheet", "key", "expect": {<field>: <value>}}`, where `key` is the vendor's id
+   (assigned by the vendor on a create) and `expect` holds the vendor-shaped values the mirror
+   must then show.
+2. It runs the module's mirror step to the mirror branch (`--mirror-branch`, default
+   `mirror.branch`).
+3. **The proof.** At the new mirror tip, every receipt line's record must exist in its sheet
+   with every `expect` field equal, and there must be one receipt line per change. Otherwise
+   the runner prints `push NOT PROVEN` with each failing `sheet:key` and field, and exits 3.
+
+With `--dry-run` the push command writes nothing to the vendor and prints what it would
+write; the runner does not mirror. A push changes nothing on the working branch: what landed
+comes in through the next reconcile.
+
+## References
+
+A reference names a mirror record by source, sheet and key, never by path. In the library it
+is one value, `Ref(source, sheet, key)`; parsing and printing are the only places its spelling
+appears, so the planned typed reference field in gitsheets replaces those two functions and
+nothing else.
+
+- **Canonical spelling, for new modules:** `<source>:<sheet>:<key>`, such as
+  `books:invoices:12`. A reference with two or more colons is read this way; the key is all
+  that follows the second colon.
+- **The older spelling, still read:** `<system>:<resource>/<id>`, as Harvest's `origin` values
+  are written (`harvest:time_entries/5001`, `harvest:invoices/9001/payments/8101`). A
+  reference with one colon and a `/` is read this way. `<system>` resolves to the source whose
+  name it is, or else to the one source whose module's `system` it is. The path is matched
+  against each mirror sheet's `resource`: `{field}` parts match one path segment each, and
+  the last segment is the key. A suffix from `@` on is a qualifier (Harvest marks a changed
+  rate `@<starts_on>`) and is not part of the key.
+- A record's references are its `origin` values, at any depth (so the `origin` of each item of
+  a person's `cost_rates` is one).
+
+## Checks
+
+`check` runs these at the working branch's tip, for every source file there, and reconcile
+runs the last two before it commits. Each prints counts and the failing references.
+
+**Lineage.** For every commit on the working branch that carries a `Reconciled` trailer, each
+trailer's commit is one of that commit's parents other than the first, the source's file at
+that commit pins it, and every parent other than the first is named by a trailer; the files the
+commit changes from its first parent are the source files and files under the roots of the
+working branch's own sheets. A commit that changes a source file's pin without a trailer for
+it fails. Every pinned commit at the tip is an ancestor of the tip.
+
+**References.** Every reference on the working branch to a declared source resolves: the
+source's file pins a commit, the sheet's config exists in that commit's tree, and a record with
+the key is in that sheet there (with each `{field}` the reference names equal to the record's).
+Failures name the working record and the reference. References to systems with no source file
+are not checked.
+
+**Claimed exactly once.** For every `map.consumes` entry of the source's module, in the mirror
+tree at the pinned commit, every record of the sheet is claimed by exactly one record of each
+`claimed_by` sheet, or is in the source file's `skipped` list with a reason. Unclaimed records,
+records claimed more than once, and records both claimed and skipped fail.
+
+## Shared library
+
+`sync/synclib.py` (Python) and `sync/synclib.sh` (bash), standard library and the tools the
+kit already uses only (`git`, `jq`, `curl`, `gitsheets-axi`).
+
+| Need | Where |
+| --- | --- |
+| Manifest loading and validation against the schema | `synclib.py`: `load_manifest`, `validate_schema` |
+| Paging through a JSON list API, following next links, checking the announced total | `synclib.sh`: `sl_fetch_list`; `synclib.py`: `fetch_pages` |
+| The offline stub mode: each request answered from `<dir>/<resource>/page-<n>.json` or `.status`, a missing page a 404, each URL logged | `synclib.sh`: `sl_http_get`; `synclib.py`: `stub_get` |
+| Reshaping a vendor object as a mirror stores it: nested objects flattened, nulls dropped | `synclib.sh`: `SL_JQ_LIB` |
+| The run record and watermark sheet | `synclib.sh`: `sl_watermark`, `sl_record_run` |
+| Upsert per sheet to a named branch, one commit per sheet, the old path of a moved record removed | `synclib.sh`: `sl_upsert_sheet`; `synclib.py`: `upsert` |
+| Reading a sheet at any commit from git objects | `synclib.py`: `Tree` |
+| Starting a mirror line, reconcile commits, temporary branches | `synclib.py`: `init_mirror`, `reconcile_commit`, `temp_branch` |
+| The reference parser and printer | `synclib.py`: `parse_ref`, `format_ref` |
+| Lineage, reference and claimed-exactly-once checks | `synclib.py`: `check_lineage`, `check_references`, `check_claims` |
+
+## The Harvest module
+
+`mappings/harvest/` is a `pull` module with hand-written thin contracts and an incremental
+mirror (watermark sheet `export-runs`). Its commands are `sync.sh` (mirror), `validate-mirror.sh`
+(validate) and `map.sh` (map, which runs `harvest_to_timesheet.py` with `--existing` as both
+the timesheet and the ledger). Its behaviour documented in `mappings/harvest/README.md` is
+unchanged: the same mirror output for the same input, and the same mapping output byte for
+byte, plus `skipped.jsonl`. Its references keep the older spelling.
+
+It consumes `users` (claimed by `people`), `clients` (by `clients` and `customers`),
+`projects`, `tasks`, `time-entries`, `invoices`, `invoice-payments` (by `payments`) and
+`user-cost-rates` (by `people`, through each cost-rate item's `origin`). Its skip reasons are
+those the mapping already counts: `timer_running`, `zero_hours`, `rounds_to_zero_minutes`,
+`negative_hours_refused`, `person_missing` and `project_missing` for time entries;
+`invoice_without_lines` for invoices; `payment_invoice_not_mapped` and
+`payment_invoice_missing` for payments; `cost_rate_without_account_currency` and
+`cost_rate_person_missing` for cost rates. The mirror's other sheets (assignments, expenses,
+estimates, company, export runs) are validated and read, but not consumed one record to one.
+
+**Two layouts.** The mirror may be a branch of a repository of its own, mapped with
+`harvest_to_timesheet.py` and loaded with `load.sh` into separate timesheet and ledger
+repositories, as today. Or it may be a mirror line in the workspace's repository, reconciled
+onto a working branch that holds both kits' sheets. Moving from the first to the second is in
+`mappings/harvest/README.md`, *Moving to a mirror in the workspace*.

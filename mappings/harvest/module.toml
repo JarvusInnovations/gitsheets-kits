@@ -1,0 +1,163 @@
+# The Harvest sync module (specs/sync-modules.md). Harvest publishes no schema
+# for its records, so the mirror's contracts are hand-written thin contracts
+# (tools/build-harvest-contracts.py). Credentials are named, never given.
+interface = 1
+id = "harvest"
+vendor = "harvestapp.com"
+system = "harvest"
+description = "Harvest time tracking: time, people, clients, projects, tasks, invoices, payments and cost rates."
+direction = "pull"
+credentials = ["HARVEST_ACCESS_TOKEN", "HARVEST_ACCOUNT_ID"]
+offline_stub = "HARVEST_SYNC_STUB"
+
+[commands]
+mirror = ["sync.sh"]
+validate = ["validate-mirror.sh"]
+map = ["map.sh"]
+
+[mirror]
+mode = "incremental"
+watermark_sheet = "export-runs"
+sheet_configs = "tests/fixture/.gitsheets"
+branch = "mirror/harvest"
+
+[mirror.schemas]
+source = "hand-written"
+contracts = "../../contracts/harvestapp.com/harvest"
+
+[[mirror.sheets]]
+name = "time-entries"
+contract = "harvestapp.com/harvest/time-entry/v1"
+resource = "time_entries"
+
+[[mirror.sheets]]
+name = "users"
+contract = "harvestapp.com/harvest/user/v1"
+resource = "users"
+
+[[mirror.sheets]]
+name = "clients"
+contract = "harvestapp.com/harvest/client/v1"
+resource = "clients"
+
+[[mirror.sheets]]
+name = "projects"
+contract = "harvestapp.com/harvest/project/v1"
+resource = "projects"
+
+[[mirror.sheets]]
+name = "tasks"
+contract = "harvestapp.com/harvest/task/v1"
+resource = "tasks"
+
+[[mirror.sheets]]
+name = "invoices"
+contract = "harvestapp.com/harvest/invoice/v1"
+resource = "invoices"
+
+[[mirror.sheets]]
+name = "expenses"
+contract = "harvestapp.com/harvest/expense/v1"
+resource = "expenses"
+
+[[mirror.sheets]]
+name = "estimates"
+contract = "harvestapp.com/harvest/estimate/v1"
+resource = "estimates"
+
+[[mirror.sheets]]
+name = "invoice-payments"
+contract = "harvestapp.com/harvest/invoice-payment/v1"
+resource = "invoices/{invoice_id}/payments"
+
+[[mirror.sheets]]
+name = "user-cost-rates"
+contract = "harvestapp.com/harvest/user-cost-rate/v1"
+resource = "users/{user_id}/cost_rates"
+
+[[mirror.sheets]]
+name = "company"
+contract = "harvestapp.com/harvest/company/v1"
+resource = "company"
+key = "account_id"
+
+[[mirror.sheets]]
+name = "project-task-assignments"
+contract = "harvestapp.com/harvest/project-task-assignment/v1"
+resource = "projects/{project_id}/task_assignments"
+
+[[mirror.sheets]]
+name = "project-user-assignments"
+contract = "harvestapp.com/harvest/project-user-assignment/v1"
+resource = "projects/{project_id}/user_assignments"
+
+# The kit sheets the mapping writes, in load order.
+[[map.produces]]
+sheet = "people"
+contract = "gitsheets.io/timesheet/person/v1"
+
+[[map.produces]]
+sheet = "clients"
+contract = "gitsheets.io/timesheet/client/v1"
+
+[[map.produces]]
+sheet = "projects"
+contract = "gitsheets.io/timesheet/project/v1"
+
+[[map.produces]]
+sheet = "tasks"
+contract = "gitsheets.io/timesheet/task/v1"
+
+[[map.produces]]
+sheet = "rates"
+contract = "gitsheets.io/timesheet/rate/v1"
+
+[[map.produces]]
+sheet = "time-entries"
+contract = "gitsheets.io/timesheet/time-entry/v1"
+
+[[map.produces]]
+sheet = "customers"
+contract = "gitsheets.io/ledger/customer/v1"
+
+[[map.produces]]
+sheet = "invoices"
+contract = "gitsheets.io/ledger/invoice/v1"
+
+[[map.produces]]
+sheet = "payments"
+contract = "gitsheets.io/ledger/payment/v1"
+
+# Every record of these mirror sheets is claimed by exactly one record of each
+# claiming sheet, or skipped with a reason (skipped.jsonl).
+[[map.consumes]]
+sheet = "users"
+claimed_by = ["people"]
+
+[[map.consumes]]
+sheet = "clients"
+claimed_by = ["clients", "customers"]
+
+[[map.consumes]]
+sheet = "projects"
+claimed_by = ["projects"]
+
+[[map.consumes]]
+sheet = "tasks"
+claimed_by = ["tasks"]
+
+[[map.consumes]]
+sheet = "time-entries"
+claimed_by = ["time-entries"]
+
+[[map.consumes]]
+sheet = "invoices"
+claimed_by = ["invoices"]
+
+[[map.consumes]]
+sheet = "invoice-payments"
+claimed_by = ["payments"]
+
+[[map.consumes]]
+sheet = "user-cost-rates"
+claimed_by = ["people"]

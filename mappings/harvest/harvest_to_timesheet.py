@@ -81,7 +81,6 @@ import os
 import re
 import subprocess
 import sys
-import tomllib
 import unicodedata
 from decimal import Decimal, ROUND_HALF_UP
 
@@ -91,6 +90,8 @@ sys.path.insert(0, os.path.join(HERE, '..', '..', 'tools'))
 from draft_invoices import read_records  # noqa: E402
 from rates import AMBIGUOUS, ONE, CostRates, Rates  # noqa: E402
 from check_rates import tally  # noqa: E402
+sys.path.insert(0, os.path.join(HERE, '..', '..', 'sync'))
+from synclib import Tree, rev  # noqa: E402
 
 SYSTEM = 'harvest'
 MAX_SLUG = 60
@@ -126,6 +127,13 @@ ENTRY_MONEY_FIELDS = {
 }
 
 ISSUES = collections.Counter()
+# The consumed mirror records the mapping leaves out, each with its reason
+# (skipped.jsonl): a sync module's claimed-exactly-once check reads them.
+SKIPPED = []
+
+
+def skipped(kind, hid, reason):
+    SKIPPED.append({'ref': origin(kind, hid), 'reason': reason})
 
 
 def slugify(text):
@@ -144,55 +152,18 @@ class MirrorError(Exception):
     pass
 
 
-class Mirror:
+class Mirror(Tree):
     """A Harvest mirror read at one commit, from git objects: the working tree
-    is never read and nothing is written."""
+    is never read and nothing is written. sheet(name) gives all records of a
+    sheet in sorted path order, [] when the mirror lacks it (the shared
+    library's Tree)."""
 
     def __init__(self, repo, ref='HEAD'):
-        self.repo = repo
-        try:
-            self.commit = self._git('rev-parse', '--verify', '--quiet', f'{ref}^{{commit}}').decode().strip()
-        except subprocess.CalledProcessError:
+        commit = rev(repo, ref) if os.path.isdir(repo) else None
+        if not commit:
             raise MirrorError(f'not a commit in the mirror: {ref}')
-        self.blobs = {}
-        for item in self._git('ls-tree', '-r', '-z', '--full-tree', self.commit).split(b'\0'):
-            if not item:
-                continue
-            meta, path = item.split(b'\t', 1)
-            _mode, kind, sha = meta.split()
-            if kind == b'blob':
-                self.blobs[path.decode()] = sha.decode()
-
-    def _git(self, *args, stdin=None):
-        return subprocess.run(['git', '-C', self.repo, *args], input=stdin, check=True,
-                              capture_output=True).stdout
-
-    def has(self, path):
-        return path in self.blobs
-
-    def read(self, paths):
-        """The contents of these files, as text, in the same order."""
-        if not paths:
-            return []
-        out = self._git('cat-file', '--batch', stdin=''.join(self.blobs[p] + '\n' for p in paths).encode())
-        texts, i = [], 0
-        for _ in paths:
-            nl = out.index(b'\n', i)
-            size = int(out[i:nl].split()[2])
-            texts.append(out[nl + 1:nl + 1 + size].decode('utf-8'))
-            i = nl + 1 + size + 1
-        return texts
-
-    def sheet(self, name):
-        """All records of a sheet, in sorted path order; [] when the mirror lacks it."""
-        cfg = f'.gitsheets/{name}.toml'
-        if cfg not in self.blobs:
-            return []
-        root = tomllib.loads(self.read([cfg])[0])['gitsheet'].get('root', '.').strip('/')
-        prefix = '' if root in ('', '.') else root + '/'
-        paths = sorted(p for p in self.blobs
-                       if p.startswith(prefix) and p.endswith('.toml') and not p.startswith('.gitsheets/'))
-        return [tomllib.loads(t) for t in self.read(paths)]
+        super().__init__(repo, commit)
+        self.commit = commit
 
 
 def validate_mirror(repo, branch):
@@ -364,9 +335,11 @@ def map_payments(payments, invoices, inv_key, mapped_invoice, existing):
         inv = by_id.get(p['invoice_id'])
         if inv is None:
             ISSUES['payment_invoice_missing'] += 1
+            skipped('invoices', f"{p['invoice_id']}/payments/{p['id']}", 'payment_invoice_missing')
             continue
         if p['invoice_id'] not in mapped_invoice:
             ISSUES['payment_invoice_not_mapped'] += 1
+            skipped('invoices', f"{p['invoice_id']}/payments/{p['id']}", 'payment_invoice_not_mapped')
             continue
         org = origin('invoices', f"{p['invoice_id']}/payments/{p['id']}")
         amount = cents(p['amount'], 'payment_amount_not_whole_cents')
@@ -406,9 +379,11 @@ def map_cost_rates(cost_rates, person_key, currency):
     for r in sorted(cost_rates, key=lambda r: r['id']):
         if not currency:
             ISSUES['cost_rate_without_account_currency'] += 1
+            skipped('users', f"{r['user_id']}/cost_rates/{r['id']}", 'cost_rate_without_account_currency')
             continue
         if r['user_id'] not in person_key:
             ISSUES['cost_rate_person_missing'] += 1
+            skipped('users', f"{r['user_id']}/cost_rates/{r['id']}", 'cost_rate_person_missing')
             continue
         out[person_key[r['user_id']]].append(drop_none({
             'amount': cents(r['amount'], 'cost_rate_not_whole_cents'),
@@ -581,6 +556,7 @@ def build(mirror, negative_hours='carry', existing_repo=None, existing_ledger=No
     """Map a mirror in memory. Returns (sheets, pdfs, report): sheets is a list
     of (sheet name, records). Nothing is written."""
     ISSUES.clear()
+    SKIPPED.clear()
     issues = ISSUES
     ex = Existing(existing_repo, ('people', 'clients', 'projects', 'tasks', 'time-entries'))
     exl = Existing(existing_ledger, ('customers', 'invoices', 'payments'))
@@ -610,6 +586,9 @@ def build(mirror, negative_hours='carry', existing_repo=None, existing_ledger=No
     # An invoice with no line items and no discount has no lines and does not map.
     mapped_invoice = {r['id'] for r in invoices
                       if r.get('line_items') or Decimal(str(r.get('discount_amount', 0))) != 0}
+    for r in invoices:
+        if r['id'] not in mapped_invoice:
+            SKIPPED.append({'ref': origin('invoices', r['id']), 'reason': 'invoice_without_lines'})
 
     cost_rates_of = map_cost_rates(user_cost_rates, person_key, account_currency)
     people = []
@@ -702,6 +681,7 @@ def build(mirror, negative_hours='carry', existing_repo=None, existing_ledger=No
 
     def skip(reason, e):
         skipped[reason] += 1
+        SKIPPED.append({'ref': origin('time_entries', e['id']), 'reason': reason})
         skipped_x60[reason] += Decimal(str(e['hours'])) * 60
 
     for e in sorted(entries, key=lambda e: e['id']):
@@ -914,6 +894,9 @@ def main(repo, out, branch=None, negative_hours='carry', existing_repo=None, exi
     with open(os.path.join(out, 'report.json'), 'w') as fh:
         json.dump(report, fh, indent=2, sort_keys=True)
         fh.write('\n')
+    with open(os.path.join(out, 'skipped.jsonl'), 'w', encoding='utf-8') as fh:
+        for s in sorted(SKIPPED, key=lambda s: (s['ref'], s['reason'])):
+            fh.write(json.dumps(s, sort_keys=True) + '\n')
     summary = {k: report[k] for k in ('input', 'output', 'issues', 'rate_lookup')}
     summary['time_entries'] = {k: v for k, v in report['time_entries'].items() if k != 'refused_negative_hours_ids'}
     json.dump(summary, sys.stdout, indent=2, sort_keys=True)
