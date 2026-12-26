@@ -48,9 +48,9 @@ stamped on each entry does not determine one rule set. The stamp of a billed
 entry is copied, unchanged, into the billing extension's billed_rate; a stamp
 on time not yet billed is not carried. The rates Harvest is configured with
 today (project, task assignment or user assignment, by the project's bill_by)
-are copied as they stand into Rate records, on active projects only, starting
-on the date of the mirror's latest export run: a starting price list for time
-not yet billed. Each project's bill_by, fixed fee and budget become its
+are copied as they stand into Rate records, on active projects only, with no
+starts_on (since always): a starting price list for time not yet billed. On
+re-import a changed rate starts on the date of the mirror's latest export run. Each project's bill_by, fixed fee and budget become its
 billing table; budgets that do not fit stay in x_harvest. report.json counts what the rate rules
 (tools/rates.py) give every mapped entry: the billed rate's source, the
 billable lookup for unbilled time, and the cost rate.
@@ -492,16 +492,18 @@ def project_billing(r, currency):
 def starting_rates(projects, task_assignments, user_assignments, users, project_key, task_key, person_key,
                    client_currency, run_date, existing_rates):
     """Harvest's current rates on active projects, copied as they stand into
-    Rate records starting on the export run's date: the project's hourly_rate
+    Rate records with no starts_on (since always, as Harvest would price
+    unbilled time today): the project's hourly_rate
     (bill_by Project), each task assignment's (Tasks), each user assignment's,
     or the user's default_hourly_rate when the assignment has
     use_default_rates (People). Nothing is derived from stamps. With
     existing_rates (re-import), a vendor record whose latest existing rate
-    has the same amount gets no new record."""
+    has the same amount gets no new record, and a changed one gets a new
+    record starting on the export run's date."""
     latest = {}
     for r in existing_rates:
-        base, _, day = r.get('origin', '').rpartition('@')
-        if base and (base not in latest or day > latest[base][0]):
+        base, _, day = r.get('origin', '').partition('@')
+        if base.startswith(f'{SYSTEM}:projects/') and (base not in latest or day > latest[base][0]):
             latest[base] = (day, r['amount'])
     default_rate = {u['id']: u.get('default_hourly_rate') for u in users}
     tas = collections.defaultdict(list)
@@ -523,20 +525,28 @@ def starting_rates(projects, task_assignments, user_assignments, users, project_
             return
         amount = cents(value, 'starting_rate_not_whole_cents')
         base = f'{SYSTEM}:{src}'
-        if base in latest and latest[base][1] == amount:
-            ISSUES['starting_rate_unchanged_kept_existing'] += 1
-            return
+        rid, org, starts = f"harvest-p{p['id']}{tag}", base, None
+        if base in latest:
+            if latest[base][1] == amount:
+                ISSUES['starting_rate_unchanged_kept_existing'] += 1
+                return
+            # A rate changed since the last import takes over from the export run's date.
+            if not run_date:
+                ISSUES['starting_rate_changed_without_export_run'] += 1
+                return
+            rid, org, starts = f"{rid}-{run_date.replace('-', '')}", f'{base}@{run_date}', run_date
+            ISSUES['starting_rate_changed_dated_by_export_run'] += 1
         ISSUES[f'starting_rate_{scope}'] += 1
         out.append(drop_none({
-            'id': f"harvest-p{p['id']}{tag}-{run_date.replace('-', '')}",
+            'id': rid,
             'amount': amount,
             'currency': cur,
             'project': project_key[p['id']],
             'task': task,
             'person': person,
-            'starts_on': run_date,
+            'starts_on': starts,
             'notes': notes,
-            'origin': f'{base}@{run_date}',
+            'origin': org,
         }))
 
     for p in sorted(projects, key=lambda p: p['id']):
@@ -544,9 +554,6 @@ def starting_rates(projects, task_assignments, user_assignments, users, project_
             continue
         if not p.get('is_active'):
             ISSUES['starting_rates_skipped_archived_project'] += 1
-            continue
-        if not run_date:
-            ISSUES['starting_rates_skipped_no_export_run'] += 1
             continue
         if p['bill_by'] == 'Project':
             add(p, f"projects/{p['id']}", p.get('hourly_rate'))

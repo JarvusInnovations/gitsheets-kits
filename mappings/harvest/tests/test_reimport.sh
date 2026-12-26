@@ -11,8 +11,10 @@
 #    entries carry the rate Harvest stamped on them and unbilled ones do not,
 #    entries name their invoice and no line names entries
 # 1. (also) project billing (methods, fee, budgets, x_harvest kept) and
-#    today's rates as the starting price list: active projects only, dated
-#    by the export run, use_default_rates honoured
+#    today's rates as the starting price list: active projects only, no
+#    starts_on (since always), use_default_rates honoured
+# 7. re-import after a rate changed: a new rate from the export run's date,
+#    the old one kept
 # 1. (also) payments and cost rates: amounts in cents, the dated cost history
 #    on each person, the rate outcomes in report.json, check_payments and
 #    check_rates
@@ -59,13 +61,13 @@ check "over 24 hours carried and counted" "grep -qx 'minutes = 1530' '$ts/ben-ok
 check "minutes total equals raw hours x 60, no net drift" "[ \"\$(r '.time_entries.mapped_minutes')\" = 1995 ] && [ \"\$(r '.time_entries.rounding_drift_net_minutes')\" = '0.000' ] && [ \"\$(r '.time_entries.rounding_drift_abs_minutes')\" = '1.000' ]"
 check "rounded_hours is not carried" "! grep -rq rounded_hours '$ts'"
 check "billed by hand: billed, no invoice" "grep -qx 'billed = true' '$ts/ana-lima/2026/03/05/harvest-5007.toml' && ! grep -q '^invoice' '$ts/ana-lima/2026/03/05/harvest-5007.toml' && [ \"\$(r '.issues.billed_without_invoice')\" = 1 ]"
-check "no Rate records derived from stamps: only today's configured rates" "! grep -q rate_check '$work/a/report.json' && [ \"\$(r '.output.rates')\" = 4 ] && [ \"\$(jq -r .origin '$work/a/rates.jsonl' | grep -cv '@2026-04-25\$')\" = 0 ]"
+check "no Rate records derived from stamps: only today's configured rates" "! grep -q rate_check '$work/a/report.json' && [ \"\$(r '.output.rates')\" = 4 ] && ! grep -q '@' <(jq -r .origin '$work/a/rates.jsonl') && ! grep -q starts_on '$work/a/rates.jsonl'"
 rt="$work/a/repo/rates"
-check "billed by task: each task assignment's rate, active or not, scope project and task" "grep -qx 'amount = 16000' '$rt/harvest-p101-t201-20260425.toml' && grep -qx 'task = \"design\"' '$rt/harvest-p101-t201-20260425.toml' && grep -qx 'amount = 15000' '$rt/harvest-p101-t202-20260425.toml'"
-check "billed by person: use_default_rates takes the user's default rate, otherwise the assignment's" "grep -qx 'amount = 17500' '$rt/harvest-p102-u11-20260425.toml' && grep -qx 'amount = 14000' '$rt/harvest-p102-u12-20260425.toml' && grep -qx 'person = \"ben-okafor\"' '$rt/harvest-p102-u12-20260425.toml'"
-check "starting rates start on the export run's date and name the vendor record" "grep -qx 'starts_on = \"2026-04-25\"' '$rt/harvest-p102-u12-20260425.toml' && grep -qx 'origin = \"harvest:projects/102/user_assignments/4002@2026-04-25\"' '$rt/harvest-p102-u12-20260425.toml'"
-check "an archived project gets no rates, counted" "[ ! -e '$rt/harvest-p103-20260425.toml' ] && [ \"\$(r '.issues.starting_rates_skipped_archived_project')\" = 1 ]"
-check "unbilled time dated before the export run has no starting rate" "[ \"\$(jq -c '.rate_lookup.billable_rate_on_active_projects' '$work/a/report.json')\" = '{\"ambiguous\":0,\"none\":2,\"one\":0}' ]"
+check "billed by task: each task assignment's rate, active or not, scope project and task" "grep -qx 'amount = 16000' '$rt/harvest-p101-t201.toml' && grep -qx 'task = \"design\"' '$rt/harvest-p101-t201.toml' && grep -qx 'amount = 15000' '$rt/harvest-p101-t202.toml'"
+check "billed by person: use_default_rates takes the user's default rate, otherwise the assignment's" "grep -qx 'amount = 17500' '$rt/harvest-p102-u11.toml' && grep -qx 'amount = 14000' '$rt/harvest-p102-u12.toml' && grep -qx 'person = \"ben-okafor\"' '$rt/harvest-p102-u12.toml'"
+check "starting rates apply since always (no starts_on) and name the vendor record" "! grep -q starts_on '$rt/harvest-p102-u12.toml' && grep -qx 'origin = \"harvest:projects/102/user_assignments/4002\"' '$rt/harvest-p102-u12.toml'"
+check "an archived project gets no rates, counted" "[ ! -e '$rt/harvest-p103.toml' ] && [ \"\$(r '.issues.starting_rates_skipped_archived_project')\" = 1 ]"
+check "unbilled time on active projects gets one starting rate each" "[ \"\$(jq -c '.rate_lookup.billable_rate_on_active_projects' '$work/a/report.json')\" = '{\"ambiguous\":0,\"none\":0,\"one\":2}' ]"
 pj="$work/a/repo/projects"
 check "bill_by Tasks and People map to hourly; a monthly hour budget becomes minutes" "grep -qx 'method = \"hourly\"' '$pj/website-rebuild.toml' && grep -qx 'method = \"hourly\"' '$pj/support.toml' && grep -qx 'minutes = 2430' '$pj/support.toml' && grep -qx 'period = \"month\"' '$pj/support.toml'"
 check "a fixed fee with its fee and a cost budget, in the company's currency; bill_by kept in x_harvest" "grep -qx 'method = \"fixed_fee\"' '$pj/brand-refresh.toml' && [ \"\$(grep -cx 'amount = 800000' '$pj/brand-refresh.toml')\" = 2 ] && grep -qx 'bill_by = \"Project\"' '$pj/brand-refresh.toml' && grep -qx 'budget_by = \"project_cost\"' '$pj/brand-refresh.toml'"
@@ -90,7 +92,7 @@ check "no cost-rates sheet: the history is on each person" "[ ! -e '$work/a/repo
 check "cost rates keep Harvest's dated history" "grep -qx 'ends_on = \"2026-03-03\"' '$ppl/ana-lima.toml' && grep -qx 'starts_on = \"2026-03-04\"' '$ppl/ana-lima.toml' && ! grep -q '_on = ' '$ppl/ben-okafor.toml'"
 check "cost rates in cents, in the company's currency, with their origin" "grep -qx 'amount = 8500' '$ppl/ana-lima.toml' && grep -qx 'currency = \"USD\"' '$ppl/ana-lima.toml' && grep -qx 'origin = \"harvest:users/11/cost_rates/7102\"' '$ppl/ana-lima.toml'"
 check "cost history gives back four stamps, differs from one, two entries unstamped" "[ \"\$(r '.issues.cost_check_matches_snapshot')\" = 4 ] && [ \"\$(r '.issues.cost_check_differs_from_snapshot')\" = 1 ] && [ \"\$(r '.issues.cost_check_unstamped_has_cost_rate')\" = 2 ]"
-check "rates: 4 billed entries with their rate on the entry, 2 unbilled with none (dated before the rates start), 7 cost rates" "[ \"\$(jq -c '.rate_lookup | [.billed_entries, .billed_rate.line, .billed_rate.entry, .billed_rate.unknown, .unbilled_billable_entries, .billable_rate.none, .cost_rate.one, .cost_rate.none, .cost_rate.ambiguous, .people_with_cost_rates, .cost_rate_items]' '$work/a/report.json')\" = '[4,0,4,0,2,2,7,0,0,2,3]' ]"
+check "rates: 4 billed entries with their rate on the entry, 2 unbilled with one starting rate, 7 cost rates" "[ \"\$(jq -c '.rate_lookup | [.billed_entries, .billed_rate.line, .billed_rate.entry, .billed_rate.unknown, .unbilled_billable_entries, .billable_rate.none, .cost_rate.one, .cost_rate.none, .cost_rate.ambiguous, .people_with_cost_rates, .cost_rate_items]' '$work/a/report.json')\" = '[4,0,4,0,2,0,7,0,0,2,3]' ]"
 check "check_rates on the import agrees with the report" "python3 -I '$here/../../../tools/check_rates.py' '$work/a/repo' --ledger '$work/a/ledger' | grep -qx 'billed rate (billed entries): invoice line 0, entry 4, unknown 0'"
 out=$("$here/../compare.sh" "$work/a")
 check "compare: rollups fresh and no drift" "grep -q '^result: fresh' <<<\"\$out\" && grep -qE '^total +10 +7 +1995(\\.0+)? +7 +1995 +0$' <<<\"\$out\""
@@ -152,6 +154,15 @@ check "time entries still point at the same project" \
   "grep -q '^project = \"website-rebuild\"' '$ts/ana-lima/2026/03/02/harvest-5001.toml'"
 check "existing ids were reused, not derived" "[ \"\$(r '.issues.projects_kept_existing_id')\" = 3 ]"
 check "unchanged starting rates are not duplicated on re-import" "[ \"\$(r '.issues.starting_rate_unchanged_kept_existing')\" = 4 ] && [ \"\$(r '.output.rates')\" = 0 ] && [ \"\$(ls '$work/a/repo/rates' | wc -l)\" = 4 ]"
+
+echo "== 7. re-import after a rate changed"
+cp -R "$work/renamed" "$work/repriced"
+sed -i 's/^hourly_rate = 140.0$/hourly_rate = 145.0/' "$work/repriced/project-user-assignments/102/4002.toml"
+( cd "$work/repriced" && git commit -q -am repriced )
+python3 -I "$map" "$work/repriced" "$work/a" --existing "$work/a/repo" --existing-ledger "$work/a/ledger" > /dev/null
+"$load" "$work/a" > /dev/null
+check "a changed rate gets a new record from the export run's date; the old one is kept" "grep -qx 'amount = 14500' '$rt/harvest-p102-u12-20260425.toml' && grep -qx 'starts_on = \"2026-04-25\"' '$rt/harvest-p102-u12-20260425.toml' && grep -qx 'amount = 14000' '$rt/harvest-p102-u12.toml' && [ \"\$(r '.issues.starting_rate_unchanged_kept_existing')\" = 3 ]"
+check "time before the change keeps the old rate: one rate each, none ambiguous" "python3 -I '$here/../../../tools/check_rates.py' '$work/a/repo' | grep -qx 'billable rate (billable entries not yet billed): one 2, none 0, ambiguous 0'"
 
 if [ "$fail" -eq 0 ]; then echo "== all tests passed"; else echo "== FAILED"; fi
 exit "$fail"
