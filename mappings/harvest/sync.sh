@@ -76,15 +76,28 @@
 # Needs bash, curl, jq, git and gitsheets-axi (set SHEETS_AXI to override).
 # Exit 0 on success, 1 on a failed request, a refused record or a mirror that
 # no longer validates, 2 on a usage error.
+#
+# This is the Harvest module's mirror command (module.toml). Paging, the stub
+# mode, reshaping, the watermark, upserts and the run record come from the
+# shared library, sync/synclib.sh; what is Harvest's own stays here.
 set -euo pipefail
-AXI=${SHEETS_AXI:-gitsheets-axi}
-API=${HARVEST_API:-https://api.harvestapp.com/v2}
-PAUSE=${HARVEST_PAUSE:-0.3}
 here=$(cd "$(dirname "$0")" && pwd)
+SL_NAME=sync
+SL_API=${HARVEST_API:-https://api.harvestapp.com/v2}
+SL_PAUSE=${HARVEST_PAUSE:-0.3}
+SL_STUB=${HARVEST_SYNC_STUB:-}
+SL_STUB_LOG=${HARVEST_SYNC_STUB_LOG:-}
+SL_USER_AGENT='gitsheets-kits harvest sync'
+. "$here/../../sync/synclib.sh"
 
-die() { echo "sync: $*" >&2; exit 1; }
+die() { sl_die "$@"; }
 usage() { sed -n '3,4p' "$0" | sed 's/^# */usage: /' >&2; exit 2; }
-log() { echo "$*" >&2; }
+log() { sl_log "$@"; }
+
+# The request headers, on stdout, for curl to read from a pipe.
+sl_auth_headers() {
+  printf 'Authorization: Bearer %s\nHarvest-Account-Id: %s\n' "$HARVEST_ACCESS_TOKEN" "$HARVEST_ACCOUNT_ID"
+}
 
 [ $# -ge 1 ] || usage
 repo=$1; shift
@@ -98,7 +111,7 @@ while [ $# -gt 0 ]; do
     --reconcile) [ $# -ge 2 ] || usage; reconcile=$2; shift 2 ;;
     --from) [ $# -ge 2 ] || usage; from=$2; shift 2 ;;
     --to) [ $# -ge 2 ] || usage; to=$2; shift 2 ;;
-    -h|--help) sed -n '2,77p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,82p' "$0"; exit 0 ;;
     *) usage ;;
   esac
 done
@@ -106,13 +119,13 @@ done
 repo=$(cd "$repo" 2>/dev/null && pwd) || { echo "sync: no such directory" >&2; exit 2; }
 [ -n "$branch" ] || branch=$(git -C "$repo" branch --show-current)
 git -C "$repo" rev-parse --verify -q "refs/heads/$branch" >/dev/null || die "no branch $branch in the mirror"
-if [ -z "${HARVEST_SYNC_STUB:-}" ]; then
+if [ -z "$SL_STUB" ]; then
   [ -n "${HARVEST_ACCESS_TOKEN:-}" ] && [ -n "${HARVEST_ACCOUNT_ID:-}" ] \
     || die "set HARVEST_ACCESS_TOKEN and HARVEST_ACCOUNT_ID in the environment"
 fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-axi() { (cd "$repo" && $AXI --branch "$branch" "$@"); }
+axi() { sl_axi "$@"; }
 
 # sheet:resource:date field for reconcile windows
 SHEETS="users:users: clients:clients: projects:projects: tasks:tasks:
@@ -122,47 +135,7 @@ expenses:expenses:spent_date estimates:estimates:issue_date"
 CHILDREN="invoice-payments:invoices:payments:invoice_payments:invoice_id
 user-cost-rates:users:cost_rates:cost_rates:user_id"
 
-# ------------------------------------------------------------------ HTTP ----
-# http_get <url> <body-file>: prints the status code. GET only.
-http_get() {
-  local url=$1 body=$2
-  if [ -n "${HARVEST_SYNC_STUB:-}" ]; then
-    [ -z "${HARVEST_SYNC_STUB_LOG:-}" ] || echo "$url" >> "$HARVEST_SYNC_STUB_LOG"
-    local path=${url#*/v2/} page=1
-    local res=${path%%\?*}
-    if [[ $url =~ [?\&]page=([0-9]+) ]]; then page=${BASH_REMATCH[1]}; fi
-    local f="$HARVEST_SYNC_STUB/$res/page-$page"
-    if [ -f "$f.status" ]; then : > "$body"; cat "$f.status"; return; fi
-    if [ -f "$f.json" ]; then cp "$f.json" "$body"; echo 200; else : > "$body"; echo 404; fi
-    return
-  fi
-  printf 'Authorization: Bearer %s\nHarvest-Account-Id: %s\n' "$HARVEST_ACCESS_TOKEN" "$HARVEST_ACCOUNT_ID" \
-    | curl -sS -o "$body" -w '%{http_code}' -H @- -H 'User-Agent: gitsheets-kits harvest sync' \
-        -H 'Accept: application/json' "$url" || echo 000
-}
-
-# fetch_list <resource> <query> <out.ndjson> [<list key>]: every page, one
-# object per line. The list key defaults to the resource.
-fetch_list() {
-  local res=$1 query=$2 out=$3 key=${4:-$1} url code total= page=0
-  url="$API/$res?per_page=2000${query:+&$query}"
-  : > "$out"
-  while [ -n "$url" ]; do
-    case $url in "$API/"*) ;; *) die "$res: refusing to follow a next link off $API" ;; esac
-    page=$((page + 1))
-    log "GET /${url#"$API/"}"
-    code=$(http_get "$url" "$work/body")
-    [ "$code" = 200 ] || die "GET /$res (page $page) returned HTTP $code; nothing was written"
-    [ -n "$total" ] || total=$(jq -r '.total_entries' "$work/body")
-    jq -c --arg k "$key" '.[$k][]' "$work/body" >> "$out"
-    url=$(jq -r '.links.next // empty' "$work/body")
-    sleep "$PAUSE"
-  done
-  local got
-  got=$(($(wc -l < "$out")))
-  [ "$got" = "$total" ] || die "$res: fetched $got records but total_entries said $total; nothing was written"
-  echo "$total" > "$out.total"
-}
+fetch_list() { sl_fetch_list "$@"; }
 
 # fetch_children <parent resource> <child path> <list key> <parent id field> <ids file> <out.ndjson>:
 # every child of every parent, each with its parent's id; the total is the sum.
@@ -177,19 +150,7 @@ fetch_children() {
   echo "$sum" > "$out.total"
 }
 
-# ------------------------------------------------------------- reshaping ----
-JQ_LIB='
-def flat: reduce to_entries[] as $e ({};
-  if ($e.value|type) == "object" then
-    . + ($e.value | flat | with_entries(.key = $e.key + "_" + .key))
-  elif ($e.value|type) == "array" then
-    .[$e.key] = ($e.value | map(if type == "object" then flat else . end))
-  else .[$e.key] = $e.value end);
-def drop_nulls: if type == "object" then with_entries(select(.value != null) | .value |= drop_nulls)
-                elif type == "array" then map(drop_nulls) else . end;
-def clean: flat | drop_nulls;
-def slugify: ascii_downcase | gsub("[^a-z0-9]+"; "-") | gsub("^-+|-+$"; "");
-'
+JQ_LIB=$SL_JQ_LIB
 
 # The path of a record in its sheet, as the mirror files it (without .toml).
 path_expr() {
@@ -205,18 +166,7 @@ path_expr() {
   esac
 }
 
-sheet_root() {
-  git -C "$repo" show "$branch:.gitsheets/$1.toml" 2>/dev/null | sed -n "s/^root = ['\"]\(.*\)['\"]$/\1/p"
-}
-
-# The ids the mirror holds in a sheet, with their paths: {"<id>": "<path>"}.
-existing_paths() {
-  local root
-  root=$(sheet_root "$1")
-  git -C "$repo" ls-tree -r --name-only "$branch" -- "$root/" \
-    | sed -n "s#^$root/\(.*\)\.toml\$#\1#p" \
-    | jq -R -s 'split("\n") | map(select(length > 0)) | map({key: (split("/") | last), value: .}) | from_entries'
-}
+sheet_root() { sl_sheet_root "$@"; }
 
 # ------------------------------------------------------------- reconcile ----
 if [ -n "$reconcile" ]; then
@@ -257,13 +207,8 @@ fi
 started=${HARVEST_SYNC_CLOCK:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}
 mode=since
 if [ -z "$since" ]; then
-  axi query export-runs --ndjson-out="$work/runs.ndjson" >/dev/null
-  last=$(jq -rs 'map(.started_at) | max // empty' "$work/runs.ndjson")
-  if [ -n "$last" ]; then
-    since=$(jq -rn --arg t "$last" --argjson m "$margin" '$t | fromdateiso8601 - $m | todateiso8601')
-  else
-    mode=full
-  fi
+  since=$(sl_watermark export-runs "$margin")
+  [ -n "$since" ] || mode=full
 fi
 log "sync $mode${since:+, updated since $since}"
 query=${since:+updated_since=$since}
@@ -326,32 +271,13 @@ for s in $LOADS; do
   n=$(($(wc -l < "$file")))
   fetched=$(jq -c --arg k "$res" --argjson n "$n" '.[$k] = $n' <<<"$fetched")
   totals=$(jq -c --arg k "$res" --argjson n "$(cat "$work/${res/\//-}.ndjson.total")" '.[$k] = $n' <<<"$totals")
-  # Records whose id is in the mirror at another path: the old file goes.
-  existing_paths "$sn" > "$work/paths.json"
-  jq -r --slurpfile p "$work/paths.json" "($(path_expr "$sn")) as \$new
-    | (.id | tostring) as \$id | \$p[0][\$id] // empty | select(. != \$new)" "$file" > "$work/moved"
-  moved=$(grep -c . "$work/moved" || true)
-  will=0
-  if [ "$n" -gt 0 ]; then
-    out=$(axi upsert "$sn" --dry-run < "$file" 2>&1) || die "$sn: the dry run was refused: $(sed -n 's/^error: //p' <<<"$out")"
-    will=$(sed -n 's/^willChange: //p' <<<"$out")
-    bad=$(sed -n 's/^invalid: //p' <<<"$out")
-    [ "${bad:-0}" = 0 ] || die "$sn: $bad fetched records would be refused by the sheet; nothing more was written"
-  fi
-  changed=$(jq -c --arg k "$sn" --argjson n "${will:-0}" '.[$k] = $n' <<<"$changed")
+  sl_upsert_sheet "$sn" "$file" "$(path_expr "$sn")" "chore($sn): sync from Harvest API$msg_since" "$dry"
+  changed=$(jq -c --arg k "$sn" --argjson n "$SL_WILL" '.[$k] = $n' <<<"$changed")
   if [ "$dry" = 1 ]; then
-    echo "$sn: fetched $n, would change ${will:-0}, would move $moved"
-    continue
+    echo "$sn: fetched $n, would change $SL_WILL, would move $SL_MOVED"
+  else
+    echo "$sn: fetched $n, changed $SL_WILL, moved $SL_MOVED"
   fi
-  if [ "${will:-0}" -gt 0 ]; then
-    axi upsert "$sn" --message "chore($sn): sync from Harvest API$msg_since" < "$file" >/dev/null \
-      || die "$sn: the upsert was refused"
-  fi
-  if [ "$moved" -gt 0 ]; then
-    axi delete "$sn" --stdin --message "chore($sn): remove the old paths of records that moved" < "$work/moved" >/dev/null \
-      || die "$sn: could not remove the old paths of moved records"
-  fi
-  echo "$sn: fetched $n, changed ${will:-0}, moved $moved"
 done
 [ "$dry" = 0 ] || { echo "dry run: nothing was written"; exit 0; }
 
@@ -360,11 +286,10 @@ if ! "$here/validate-mirror.sh" "$repo" --branch "$branch" > "$work/validate.out
   die "the mirror no longer validates against the Harvest vendor contracts; no run record was written"
 fi
 finished=${HARVEST_SYNC_CLOCK_FINISHED:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}
-jq -nc --arg started "$started" --arg finished "$finished" --arg mode "$mode" --arg since "$since" \
+record=$(jq -nc --arg started "$started" --arg finished "$finished" --arg mode "$mode" --arg since "$since" \
   --argjson fetched "$fetched" --argjson totals "$totals" --argjson changed "$changed" '
   {run_id: ($started | gsub(":"; "")), started_at: $started, finished_at: $finished, mode: $mode,
    fetched: $fetched, api_total_entries: $totals, changed: $changed}
-  + (if $since != "" then {updated_since: $since} else {} end)' \
-  | axi upsert export-runs --message "chore(export-runs): record a $mode sync run" >/dev/null \
-  || die "could not write the run record"
+  + (if $since != "" then {updated_since: $since} else {} end)')
+sl_record_run export-runs "$record" "chore(export-runs): record a $mode sync run"
 echo "run recorded: ${started//:/}"
