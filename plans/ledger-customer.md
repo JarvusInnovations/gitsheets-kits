@@ -1,8 +1,9 @@
 ---
-status: in-progress
+status: done
 depends: [rate-stamp-and-embedding]
 specs:
   - specs/customers.md
+pr: 9
 ---
 
 # Plan: a ledger customer contract, and the client's customer
@@ -41,16 +42,27 @@ contacts contract; mapping Harvest's contacts sheet.
 
 ## Validation
 
-- [ ] The contracts render and the example ledger's customers verify against `customer/v1`
-- [ ] `scripts/validate.sh` refuses a customer without a name, with a bad contact email, or with negative payment terms, and accepts a client with a `customer`
-- [ ] `tools/check_billing.py` reports a client whose resolved customer is missing and an invoice whose customer is missing (tests)
-- [ ] `tools/draft_invoices.py` drafts for the client's `customer` when set, and for the same id otherwise (tests)
-- [ ] The mapping writes customers that verify, with `active`, `currency` and the address in `x_harvest`, and no client `customer` (`test_reimport.sh`)
-- [ ] `scripts/validate.sh`, `tests/test_markdown_sheet.sh` and `mappings/harvest/tests/test_reimport.sh` pass
-- [ ] Real mirror, counts only: customers that validate, clients with a missing resolved customer (0), invoices with a missing customer (0), invoices and payments unchanged (1,528 and 1,652)
-- [ ] CI passes on the pull request
+- [x] The contracts render and the example ledger's customers verify against `customer/v1`
+- [x] `scripts/validate.sh` refuses a customer without a name, with a bad contact email, or with negative payment terms, and accepts a client with a `customer`
+- [x] `tools/check_billing.py` reports a client whose resolved customer is missing and an invoice whose customer is missing (tests)
+- [x] `tools/draft_invoices.py` drafts for the client's `customer` when set, and for the same id otherwise (tests)
+- [x] The mapping writes customers that verify, with `active`, `currency` and the address in `x_harvest`, and no client `customer` (`test_reimport.sh`)
+- [x] `scripts/validate.sh`, `tests/test_markdown_sheet.sh` and `mappings/harvest/tests/test_reimport.sh` pass
+- [x] Real mirror, counts only: customers that validate, clients with a missing resolved customer (0), invoices with a missing customer (0), invoices and payments unchanged (1,528 and 1,652)
+- [x] CI passes on the pull request
 
 ## Risks / unknowns
 
 - **Real client records may carry values the contract refuses** (a currency outside the
   pattern, an empty name). The real-mirror run shows whether any rule has to relax.
+
+## Notes
+
+- Real mirror, read only, counts only: all 180 mapped customers validate against `customer/v1` (loaded through gitsheets, 0 issues); 0 clients with a missing resolved customer; 0 invoices with a missing customer; all 1,528 invoices total to the cent and all 1,652 payments map. 180 customers carry a currency; 20 carry Harvest's free-text address in `x_harvest`. No contract rule had to relax.
+- The address stays in `x_harvest.address`: Harvest has one free-text field, and splitting it would be parsing, not copying.
+- The example ledger gained a customer for the inactive client, because check_billing now requires every client's customer to exist.
+- CI passed on the head before this closeout commit, and runs again on it.
+
+## Follow-ups
+
+None.
