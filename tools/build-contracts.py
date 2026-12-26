@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Author the contract documents (Timesheet v1, Rate v1, Invoice v1) as interchange JSON.
+"""Author the contract documents (Timesheet v1, Rate and Cost rate v1, Invoice and Payment v1) as interchange JSON.
 
 Run: python3 -I tools/build-contracts.py <outdir>   (or tools/vendor-contracts.sh)
 Each document is then adopted with `gitsheets contracts adopt`, which renders
@@ -239,7 +239,8 @@ rate = doc(
      'naming more of project, task and person beats one naming fewer; between rates naming the same number, '
      'one naming project beats one that does not, then one naming task; between rates with the same '
      'scope, the later starts_on wins. Two rates with the same scope and the same starts_on are a data '
-     'error. An entry with no matching rate has no price.' + EXT),
+     'error. An entry with no matching rate has no price. What an hour costs the organisation is a different '
+     'contract, gitsheets.io/timesheet/cost-rate/v1.' + EXT),
     ['id', 'amount', 'currency'],
     {
         'id': key('Stable identifier of this rate (ana-2027 or acme-website-rebuild-design).'),
@@ -251,6 +252,30 @@ rate = doc(
         'starts_on': date('First day the rate applies, YYYY-MM-DD. Absent: since always.'),
         'ends_on': date('Last day the rate applies, YYYY-MM-DD (inclusive). Absent: until replaced. A later rate with the same scope replaces it from its own starts_on whether or not this is set.'),
         'notes': {'type': 'string', 'description': 'Why this rate exists, for people.'},
+        'origin': origin(),
+    },
+)
+
+cost_rate = doc(
+    'cost-rate', 'Cost rate',
+    ("What an hour of one person's time costs the organisation, from a date. Every cost rate names one person. To "
+     "find the cost of a person's time on a date, take that person's cost rates; the current one is the one with "
+     'the latest starts_on on or before the date (absent starts_on counts as earliest), and it applies unless its '
+     'ends_on is before the date. A later cost rate replaces an earlier one from its own starts_on. Two cost rates '
+     'for the same person with the same starts_on are a data error: the lookup is ambiguous and a tool reports it '
+     'rather than picking one. With no applying record the cost is unknown. Cost rates are sensitive: keep them in '
+     'their own sheet, never on the person record, and in a separate repository when people who read the '
+     'timesheet must not see them. What an hour is charged at is a different contract, '
+     'gitsheets.io/timesheet/rate/v1.' + EXT),
+    ['id', 'person', 'amount', 'currency'],
+    {
+        'id': key('Stable identifier of this cost rate (ana-2027).'),
+        'person': key('Whose time this is the cost of: the id of a person record.'),
+        'amount': minor('The cost of one hour.', minimum=0),
+        'currency': currency(),
+        'starts_on': date('First day the cost rate applies, YYYY-MM-DD. Absent: since always.'),
+        'ends_on': date('Last day it applies, YYYY-MM-DD (inclusive). Absent: until replaced. A later cost rate for the same person replaces it from its own starts_on whether or not this is set.'),
+        'notes': {'type': 'string', 'description': 'Why this cost rate exists, for people.'},
         'origin': origin(),
     },
 )
@@ -330,11 +355,40 @@ invoice = doc(
     host=LEDGER,
 )
 
+payment = doc(
+    'payment', 'Payment',
+    ('Money received against one invoice, or paid back on a credit note: the ledger transaction that settles an '
+     'invoice (gitsheets.io/ledger/invoice/v1). Whether an invoice is paid is derived from its payments, never stored '
+     'on it: for a sent invoice, paid is the sum of its payments\' amounts and the balance is its total less paid; it '
+     'is settled when the balance is zero, outstanding when the balance has the same sign as the total, and overpaid '
+     'when it has the opposite sign. Rules a tool enforces, beyond this schema: the invoice exists; the payment\'s '
+     'currency equals the invoice\'s; no payment applies to a draft or void invoice. A payment split across several '
+     'invoices is one payment record per invoice. A write-off is not a payment.' + EXT),
+    ['id', 'invoice', 'amount', 'currency', 'paid_on', 'recorded_at'],
+    {
+        'id': key('Stable identifier, never renamed.'),
+        'invoice': key('The invoice this payment applies to: the id of an invoice record.'),
+        'amount': minor('The amount paid. Positive for money received; negative for money paid back on a credit note; '
+                        'zero is allowed, as imported histories contain it.'),
+        'currency': currency(),
+        'paid_on': date('The day the money was received (or paid back), YYYY-MM-DD.'),
+        'recorded_at': {'type': 'string', 'format': 'date-time',
+                        'description': 'When the payment was recorded, RFC 3339 with offset.'},
+        'method': {'type': 'string', 'minLength': 1,
+                   'description': "How it was paid, in the payer's or processor's words: check, ACH, card, a gateway's name. Optional."},
+        'reference': {'type': 'string', 'minLength': 1,
+                      'description': "An outside reference for the payment: the processor's transaction id, a check number. Optional."},
+        'notes': {'type': 'string', 'description': 'Text for people.'},
+        'origin': origin(),
+    },
+    host=LEDGER,
+)
+
 out = sys.argv[1]
 os.makedirs(out, exist_ok=True)
 for n, d in [('time-entry', time_entry), ('person', person), ('client', client), ('project', project),
              ('task', task), ('done-through', done_through), ('rate', rate), ('invoice', invoice),
-             ('time-entry-billing', time_entry_billing)]:
+             ('time-entry-billing', time_entry_billing), ('cost-rate', cost_rate), ('payment', payment)]:
     with open(os.path.join(out, f'{n}.v1.json'), 'w') as fh:
         json.dump(d, fh, indent=2, sort_keys=True)
         fh.write('\n')
