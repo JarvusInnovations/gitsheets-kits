@@ -420,7 +420,7 @@ def cmd_reconcile(a):
     files = {sl.source_path(a.source): sl.render_source(a.source, m.id, mirror, skipped, state)}
     if imp:
         files[sl.import_path(a.source)] = None
-    tree = sl.write_tree(repo, tree, files)
+    tree = sl.fresh_rollups(repo, tip, sl.write_tree(repo, tree, files))
 
     result = sl.Tree(repo, tree)
     refs, errs = sl.check_references(repo, result)

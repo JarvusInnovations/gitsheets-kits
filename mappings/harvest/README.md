@@ -30,7 +30,7 @@ To move a workspace whose mirror is a repository of its own (not run here on any
 
 1. **Bring the mirror's history into the workspace's repository.** In the workspace: `git fetch <mirror-repo> <mirror-branch>:mirror/harvest`. The history comes with it, `export-runs` included, so the next sync continues from the same watermark.
 2. **Have one working branch with both kits' sheets.** The working branch needs the sheet configs of every sheet the module produces: the timesheet's `people`, `clients`, `projects`, `tasks`, `rates` and `time-entries`, and the ledger's `customers`, `invoices` and `payments`, with their contracts. A workspace whose timesheet and ledger are separate repositories brings them onto one branch first.
-3. **Reconcile:** `python3 -I sync/run.py reconcile harvest <workspace> --source harvest --mirror mirror/harvest`. Every record whose `origin` is already on the branch keeps its id, so nothing is renamed or duplicated. If the workspace was filled by an older import that left no `.gitsheets/imports/harvest.toml`, add `--base <mirror commit>`, the commit it was imported from. The reconcile commit takes the mirror commit as its second parent and writes `.gitsheets/sources/harvest.toml`, pinning it.
+3. **Reconcile:** `python3 -I sync/run.py reconcile harvest <workspace> --source harvest --mirror mirror/harvest`. Every record whose `origin` is already on the branch keeps its id, so nothing is renamed or duplicated. If the workspace was filled by an older import that left no `.sync/imports/harvest.toml`, add `--base <mirror commit>`, the commit it was imported from. The reconcile commit takes the mirror commit as its second parent and writes `.gitsheets/sources/harvest.toml`, pinning it.
 4. **Check:** `python3 -I sync/run.py check <workspace>`. Lineage, references and claims must all pass. A record Harvest deleted is named by the reconcile, which `--apply-deletions` lets through.
 5. **From then on,** mirror to the workspace and reconcile: `python3 -I sync/run.py mirror harvest <workspace> --branch mirror/harvest`, then step 3 again. The old mirror repository can be archived.
 
@@ -135,7 +135,7 @@ Run it with `--dry-run`, read the report, then run it without. The rule is in [s
 - **Entries made in the workspace are never touched.**
 - **The same import twice changes nothing.**
 
-The workspace remembers the mirror commit in `.gitsheets/imports/harvest.toml`. One filled by an older import has no such file: give `--base`, the mirror commit it was filled from, once. A dry run with the right base reports `0 conflicts`, and as `local edits kept` only what people really edited. If it reports many, the base is wrong.
+The workspace remembers the mirror commit in `.sync/imports/harvest.toml`. One filled by an older import has no such file: give `--base`, the mirror commit it was filled from, once. A dry run with the right base reports `0 conflicts`, and as `local edits kept` only what people really edited. If it reports many, the base is wrong.
 
 Import moves the working branch and leaves files on disk alone. If the branch is checked out and had no changes of its own, `git read-tree -m -u <old commit> HEAD` brings the files up to date, removing those that moved. (`git checkout HEAD -- .` leaves the old files behind.)
 

@@ -14,8 +14,8 @@
 #    date moved is moved, with its attachment; an entry edited here takes the
 #    source's other changes; one edited on both sides, or whose minutes changed
 #    here while the source billed it, is a conflict and is left alone; one
-#    deleted here stays deleted; one made here is untouched; an id taken here
-#    is not overwritten; a deletion in the source waits; a rate changed on both
+#    deleted here stays deleted; one made here is untouched, and an entry that
+#    would get its id gets another; a deletion in the source waits; a rate changed on both
 #    sides is a conflict. The dry run writes nothing and prints the same report
 # 4. the same import again changes nothing, with conflicts still reported
 # 5. --apply-deletions deletes what was not edited here, and only that
@@ -30,7 +30,7 @@ trap 'rm -rf "$work"' EXIT
 fail=0
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.invalid
 export GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.invalid
-check() { if eval "$2"; then echo "ok: $1"; else echo "FAIL: $1"; fail=1; fi; }
+check() { if eval "$2"; then echo "ok: $1"; else echo "FAIL: $1"; fail=1; return 1; fi; }
 ws="$work/ws" m="$work/mirror"
 import() { python3 -I "$kit/sync/run.py" import harvest "$ws" --source harvest --mirror-repo "$m" --mirror main "$@" > "$work/out" 2> "$work/err"; rc=$?; }
 tip() { git -C "$ws" rev-parse data; }
@@ -59,7 +59,7 @@ refs=$(git -C "$m" for-each-ref)
 import
 check "exit 0" "[ $rc -eq 0 ]" || cat "$work/err"
 check "every mapped record added" "grep -q '^time-entries: 7 added, 0 updated' '$work/out' && has $ana/02/harvest-5001.toml && has invoices/acme-corporation/2026-014.toml"
-check "the workspace records the mirror commit" "show .gitsheets/imports/harvest.toml | grep -qx 'imported = \"$(git -C "$m" rev-parse main)\"'"
+check "the workspace records the mirror commit" "show .sync/imports/harvest.toml | grep -qx 'imported = \"$(git -C "$m" rev-parse main)\"'"
 t=$(tip); import
 check "the same import again: no commit, nothing but unchanged records" "[ $rc -eq 0 ] && said 'harvest: nothing changed' && [ \"\$(tip)\" = $t ] && grep -q '^total: 0 added, 0 updated, 0 merged, 0 deleted, 0 moved, [0-9]* unchanged, 0 local edits kept, 0 deleted here, 0 conflicts, 0 deletions waiting, 0 not' '$work/out'"
 check "no branch was made in the mirror's repository" "[ \"\$(git -C '$m' for-each-ref)\" = \"\$refs\" ]"
@@ -68,7 +68,7 @@ import --base "$m1"
 check "--base is refused once the workspace records its own" "[ $rc -eq 2 ]"
 
 echo "== 2. a workspace that does not say what it was imported from"
-( cd "$ws" && git reset -q --hard && git rm -q .gitsheets/imports/harvest.toml && git commit -q -m "as an older import left it" )
+( cd "$ws" && git reset -q --hard && git rm -q .sync/imports/harvest.toml && git commit -q -m "as an older import left it" )
 t=$(tip); import
 check "refused without --base, naming it" "[ $rc -eq 2 ] && grep -q -- '--base' '$work/err' && [ \"\$(tip)\" = $t ]"
 
@@ -106,32 +106,32 @@ import --base "$m1"
 check "the import: exit 0" "[ $rc -eq 0 ]" || cat "$work/err"
 cp "$work/out" "$work/real"
 check "the real run's totals are the dry run's" "[ \"\$(grep -E '^[a-z-]+: [0-9]+ added' '$work/dry')\" = \"\$(grep -E '^[a-z-]+: [0-9]+ added' '$work/real')\" ]"
-check "every count, by category" "said 'time-entries: 0 added, 1 updated, 1 merged, 0 deleted, 1 moved, 0 unchanged, 0 local edits kept, 1 deleted here, 4 conflicts, 1 deletions waiting, 2 not from this source'" || cat "$work/out"
+check "every count, by category" "said 'time-entries: 1 added, 1 updated, 1 merged, 0 deleted, 1 moved, 0 unchanged, 0 local edits kept, 1 deleted here, 3 conflicts, 1 deletions waiting, 2 not from this source'" || cat "$work/out"
 # What the dry run said would change is what changed.
 git -C "$ws" diff --no-renames --name-only $t data -- time-entries clients customers rates invoices payments people projects tasks | sort > "$work/changed"
-check "exactly the files the dry run named changed" "[ \"\$(tr '\n' ' ' < '$work/changed')\" = 'clients/beta-example-2.toml customers/beta-example-2.toml $ana/02/harvest-5001.toml $ben/06/harvest-5009.toml $ben/06/harvest-5009/receipt.txt $ben/10/harvest-5009.toml $ben/10/harvest-5009/receipt.txt ' ]" || cat "$work/changed" "$work/out"
+check "exactly the files the dry run named changed" "[ \"\$(tr '\n' ' ' < '$work/changed')\" = 'clients/beta-example-2.toml customers/beta-example-2.toml $ana/02/harvest-5001.toml $ben/06/harvest-5009.toml $ben/06/harvest-5009/receipt.txt $ben/10/harvest-5009.toml $ben/10/harvest-5009/receipt.txt $ben/11/harvest-5011-5011.toml ' ]" || cat "$work/changed" "$work/out"
 check "moved: the entry is at its new date only, once" "has $ben/10/harvest-5009.toml && ! has $ben/06/harvest-5009.toml && grep -qxF '  moved: time-entries harvest:time_entries/5009: ben-okafor/2026/03/06/harvest-5009 -> ben-okafor/2026/03/10/harvest-5009' '$work/dry'"
 check "its attachment moved with it" "[ \"\$(show $ben/10/harvest-5009/receipt.txt)\" = receipt ] && ! has $ben/06/harvest-5009/receipt.txt"
 check "clean merge: our notes and field kept, the source's task taken" "show $ana/02/harvest-5001.toml | grep -qx 'notes = \"Edited here\"' && show $ana/02/harvest-5001.toml | grep -qx 'color = \"blue\"' && show $ana/02/harvest-5001.toml | grep -qx 'task = \"development\"'"
 check "conflict: both sides changed the notes; the record is left whole" "said '  conflicts: time-entries harvest:time_entries/5003: changed here and in the source: notes' && show $ben/03/harvest-5003.toml | grep -qx 'notes = \"Ours\"' && show $ben/03/harvest-5003.toml | grep -qx 'task = \"development\"'"
 check "conflict: minutes changed here, billed in the source" "said '  conflicts: time-entries harvest:time_entries/5008: changed here and in the source: billed, minutes' && show $ben/05/harvest-5008.toml | grep -qx 'billed = false'" || cat "$work/out"
 check "conflict: edited here, deleted in the source" "said '  conflicts: time-entries harvest:time_entries/5007: deleted in the source, and edited here' && has $ana/05/harvest-5007.toml"
-check "conflict: a new entry whose id was taken here is not written" "grep -q 'time_entries/5011: its id harvest-5011 belongs to a record not from this source' '$work/out'"
+check "a new entry whose id was taken here gets another" "show $ben/11/harvest-5011-5011.toml | grep -qx 'origin = \"harvest:time_entries/5011\"'"
 check "deleted here stays deleted" "! has $ana/05/harvest-5006.toml"
 check "deleted in the source waits, and is named" "said '  deletions waiting: time-entries harvest:time_entries/5002: deleted in the source' && has $ana/02/harvest-5002.toml"
-check "records made here are byte for byte as they were; the new client got another id" "[ \"\$(git -C '$ws' ls-tree -r data | grep -E '01kc0example|harvest-5011|clients/beta-example.toml')\" = '$made' ] && show clients/beta-example-2.toml | grep -qx 'origin = \"harvest:clients/2\"'"
+check "records made here are byte for byte as they were; the new client got another id" "[ \"\$(git -C '$ws' ls-tree -r data | grep -E '01kc0example|harvest-5011.toml|clients/beta-example.toml')\" = '$made' ] && show clients/beta-example-2.toml | grep -qx 'origin = \"harvest:clients/2\"'"
 check "a rate changed on both sides is a conflict, and no dated rate is added" "said '  conflicts: rates harvest:projects/102/user_assignments/4002: the rate changed here and in the source' && [ \$(git -C '$ws' ls-tree --name-only data rates/ | wc -l) -eq 4 ]"
 check "a rate changed only here is left as it is" "show rates/harvest-p101-t201.toml | grep -qx 'amount = 17000'"
 git -C "$ws" reset -q --hard
-check "the rollups are fresh" "(cd '$ws' && $AXI rollup time-entries-yearly --check | grep -q '^result: fresh')"
+check "the rollups are fresh, so an import does not make them stale" "(cd '$ws' && $AXI rollup time-entries-yearly --check | grep -q '^result: fresh')"
 
 echo "== 4. the same import again"
 t=$(tip); import
-check "no commit; the same conflicts, no other change" "[ $rc -eq 0 ] && [ \"\$(tip)\" = $t ] && grep -q '^total: 0 added, 0 updated, 0 merged, 0 deleted, 0 moved, .* 1 deleted here, 5 conflicts, 1 deletions waiting' '$work/out'" || cat "$work/out"
+check "no commit; the same conflicts, no other change" "[ $rc -eq 0 ] && [ \"\$(tip)\" = $t ] && grep -q '^total: 0 added, 0 updated, 0 merged, 0 deleted, 0 moved, .* 1 deleted here, 4 conflicts, 1 deletions waiting' '$work/out'" || cat "$work/out"
 ( cd "$m" && git commit -q --allow-empty -m "a run that changed nothing" )
 import
-check "nor does a later mirror commit settle anything on its own" "[ $rc -eq 0 ] && grep -q '^total: 0 added, 0 updated, 0 merged, 0 deleted, 0 moved, .* 5 conflicts, 1 deletions waiting' '$work/out'" || cat "$work/out" "$work/err"
-check "it changed only the recorded mirror commit" "[ \"\$(git -C '$ws' diff --name-only $t data)\" = .gitsheets/imports/harvest.toml ]"
+check "nor does a later mirror commit settle anything on its own" "[ $rc -eq 0 ] && grep -q '^total: 0 added, 0 updated, 0 merged, 0 deleted, 0 moved, .* 4 conflicts, 1 deletions waiting' '$work/out'" || cat "$work/out" "$work/err"
+check "it changed only the recorded mirror commit" "[ \"\$(git -C '$ws' diff --name-only $t data)\" = .sync/imports/harvest.toml ]"
 
 echo "== 5. --apply-deletions"
 import --apply-deletions
@@ -146,9 +146,10 @@ check "--take-source: the source's record, whole" "show $ben/05/harvest-5008.tom
 check "--take-source on a deletion deletes" "! has $ana/05/harvest-5007.toml"
 check "--keep-local: our rate stands" "show rates/harvest-p102-u12.toml | grep -qx 'amount = 15000'"
 import
-check "and stays settled: only the taken id is left" "grep -q '^total: 0 added, 0 updated, 0 merged, .* 1 conflicts, 0 deletions waiting' '$work/out'" || cat "$work/out"
+check "and stays settled" "grep -q '^total: 0 added, 0 updated, 0 merged, .* 0 conflicts, 0 deletions waiting' '$work/out'" || cat "$work/out"
 t=$(tip)
-import --take-source harvest:time_entries/999; check "a reference that names nothing: exit 2, nothing written" "[ $rc -eq 2 ] && [ \"\$(tip)\" = $t ]"
+import --take-source harvest:time_entries/999
+check "a reference that names nothing: exit 2, nothing written" "[ $rc -eq 2 ] && [ \"\$(tip)\" = $t ]"
 
 if [ "$fail" -eq 0 ]; then echo "== all tests passed"; else echo "== FAILED"; fi
 exit "$fail"

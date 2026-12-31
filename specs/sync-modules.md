@@ -166,7 +166,7 @@ vendor's.
 | Gone from the mirror, edited here | Reported and left, with `--apply-deletions` too | `conflicts` |
 | Deleted here, unchanged in the source | Stays deleted; listed as skipped, reason `deleted_in_workspace` | `deleted here` |
 | Deleted here, changed in the source | Stays deleted, listed the same way, and reported | `conflicts` |
-| New in the source, but its id belongs to a record not from this source | Not written; skipped with reason `id_taken_in_workspace`, and reported | `conflicts` |
+| New in the source, and the id its mapping gives belongs to a record not from this source | Not written; skipped with reason `id_taken_in_workspace`, and reported | `conflicts` |
 | In the workspace more than once | Reported, every copy left | `conflicts` |
 | No `origin`, or one naming another system | Never read as the source's, never written, moved or deleted | `not from this source` |
 
@@ -221,7 +221,8 @@ the second time and makes no commit.
    contracts and references. A produced sheet the working branch has no config for, or whose
    config does not implement the declared contract, is refused.
 6. Write the source file, pinning *M*, with the skipped list (the mapping's, and the records
-   deleted here) and what is left open. An import file for the source is removed.
+   deleted here) and what is left open. An import file for the source is removed. Recompute the
+   workspace's rollups, which gitsheets stamps with the state of `.gitsheets/`.
 7. Run the reference and claims checks (below) on the result. A failure refuses the
    reconcile.
 8. Write the reconcile commit with git plumbing: the loaded tree with the new source file,
@@ -242,8 +243,9 @@ records in by the same rule and as one commit, and differs from `reconcile` in t
 - The mirror's repository is only read. Nothing is written to it, not even a temporary branch.
 - The commit has one parent, because the mirror commit is not in the workspace's repository.
   For the same reason the commit is recorded in an *import file*,
-  `.gitsheets/imports/<source>.toml` (`module`, `name`, `imported`, and what is left open), and
-  not in a source file, whose pin must be reachable. No reference resolves through it.
+  `.sync/imports/<source>.toml` (`module`, `name`, `imported`, and what is left open), and
+  not in a source file, whose pin must be reachable. No reference resolves through it. It is
+  outside `.gitsheets/` so that an import does not make every rollup stale.
 - The reference and claims checks need the mirror beside the records, so they do not run.
   Import instead refuses a result that would hold one source record twice.
 - A deletion that is waiting does not stop it.
@@ -351,7 +353,7 @@ kit already uses only (`git`, `jq`, `curl`, `gitsheets-axi`).
 | The offline stub mode: each request answered from `<dir>/<resource>/page-<n>.json` or `.status`, a missing page a 404, each URL logged | `synclib.sh`: `sl_http_get`; `synclib.py`: `stub_get` |
 | Reshaping a vendor object as a mirror stores it: nested objects flattened, nulls dropped | `synclib.sh`: `SL_JQ_LIB` |
 | The run record and watermark sheet | `synclib.sh`: `sl_watermark`, `sl_record_run` |
-| Upsert per sheet to a named branch, one commit per sheet, the old path of a moved record removed | `synclib.sh`: `sl_upsert_sheet`; `synclib.py`: `upsert`, `delete` |
+| Upsert per sheet to a named branch, one commit per sheet, the old path of a moved record removed | `synclib.sh`: `sl_upsert_sheet`; `synclib.py`: `upsert`, `delete`, `fresh_rollups` |
 | Comparing base, source and ours: one record, one sheet | `threeway.py`: `merge_record`, `plan_sheet` |
 | Reading a sheet at any commit from git objects | `synclib.py`: `Tree` |
 | Starting a mirror line, reconcile commits, temporary branches | `synclib.py`: `init_mirror`, `reconcile_commit`, `temp_branch` |

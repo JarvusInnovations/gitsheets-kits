@@ -11,7 +11,7 @@ commands read them.
     references    Ref, parse_ref, format_ref, Resolver, references_in
     checks        check_lineage, check_references, check_claims
     paging        stub_get, fetch_pages
-    gitsheets     require_axi, upsert, delete
+    gitsheets     require_axi, upsert, delete, fresh_rollups
 """
 import contextlib
 import dataclasses
@@ -29,7 +29,7 @@ KIT = os.path.dirname(HERE)
 SCHEMA_PATH = os.path.join(HERE, 'module.schema.json')
 MANIFEST = 'module.toml'
 SOURCES_DIR = '.gitsheets/sources'
-IMPORTS_DIR = '.gitsheets/imports'
+IMPORTS_DIR = '.sync/imports'
 TRAILER = 'Reconciled'
 TMP_PREFIX = 'sync-tmp/'
 
@@ -382,7 +382,8 @@ def import_path(name):
 
 def render_import(name, module, imported, state=None):
     """An import file: which commit of a mirror kept in another repository the
-    workspace was last brought up to. Not a source file: nothing in this
+    workspace was last brought up to. It is outside .gitsheets/ because every
+    rollup record is stamped with that folder's tree. Not a source file: nothing in this
     repository holds that commit, so no reference can resolve through it."""
     return _render({'module': module, 'name': name, 'imported': imported}, (), state)
 
@@ -806,6 +807,19 @@ def delete(repo, branch, sheet, paths, message):
     if paths:
         _axi_write(repo, ['--branch', branch, 'delete', sheet, '--stdin', '--message', message],
                    ''.join(p + '\n' for p in paths), f'{sheet}: the delete was refused')
+
+
+def fresh_rollups(repo, tip, tree):
+    """tree with its rollups recomputed. gitsheets stamps each rollup record
+    with the tree of .gitsheets/, so moving a pin there leaves them all stale."""
+    t = Tree(repo, tree)
+    rollups = [n for n in t.sheet_names() if 'rollup' in t.sheet_config(n)]
+    if not rollups:
+        return tree
+    with temp_branch(repo, commit_tree(repo, tree, [tip], 'staged\n')) as b:
+        for name in rollups:
+            _axi_write(repo, ['--branch', b, 'rollup', name, '--message', 'rollups'], '', f'{name}: the rollup failed')
+        return rev(repo, f'refs/heads/{b}', 'tree')
 
 
 def _axi_write(repo, args, data, refused):

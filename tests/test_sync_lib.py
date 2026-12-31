@@ -379,6 +379,14 @@ class ThreeWay(unittest.TestCase):
             p, _a = self.plan({}, {r: [('a', ours)]}, gone='deleted', before=after, delete=delete)
             self.assertEqual(p.remove, removed)
 
+    def test_an_id_held_by_a_record_made_here_is_not_overwritten(self):
+        r = self.B['origin']
+        p, after = self.plan({r: self.B}, {}, first=True, foreign={'a'})
+        self.assertEqual((p.write, p.counts['conflicts'], p.skipped[0]['reason']), ([], 1, 'id_taken_in_workspace'))
+        # Once the id is free the record comes in: it was never here to be deleted.
+        p, _a = self.plan({r: self.B}, {}, {r: self.B}, before=after)
+        self.assertEqual(p.write, [self.B])
+
     def test_a_record_in_the_workspace_twice_is_left_until_told(self):
         r = self.B['origin']
         twice = {r: [('old/a', self.B), ('new/a', self.B)]}

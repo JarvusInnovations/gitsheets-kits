@@ -120,6 +120,7 @@ for pair in repo:people repo:clients repo:projects repo:tasks repo:rates repo:ti
 done
 check "every record is byte for byte what load.sh writes" "[ $same -eq 1 ]"
 sync check "$ws"; check "check: lineage, references and claims pass" "[ $rc -eq 0 ] && grep -qx 'check: ok' '$work/out'" || cat "$work/out"
+check "the rollups are fresh although the pin moved" "(cd '$ws' && $AXI --branch data rollup time-entries-yearly --check | grep -q '^result: fresh')"
 sync reconcile harvest "$ws" --source harvest --mirror "$m1"
 check "reconciling the pinned commit again does nothing" "[ $rc -eq 0 ] && grep -q 'already reconciled' '$work/out' && [ \"\$(tip '$ws' data)\" = '$d1' ]"
 sync status harvest "$ws" --source harvest
