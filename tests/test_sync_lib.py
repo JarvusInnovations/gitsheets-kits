@@ -39,7 +39,7 @@ class ManifestSchema(unittest.TestCase):
     def test_real_and_test_double_manifests_conform(self):
         found = sorted(d for base in sl.module_dirs() if os.path.isdir(base) for d in os.listdir(base)
                        if os.path.isfile(os.path.join(base, d, 'module.toml')))
-        self.assertTrue({'harvest', 'fake-books', 'fake-pull'} <= set(found), found)
+        self.assertTrue({'harvest', 'xero', 'fake-books', 'fake-pull'} <= set(found), found)
         for m in found:
             self.assertEqual(sl.validate_schema(manifest_data(m), SCHEMA), [], m)
             self.assertEqual(sl.load_manifest(m).id, m)
@@ -63,6 +63,11 @@ class ManifestSchema(unittest.TestCase):
         self.refused(lambda d: d['mirror'].update(mode='sometimes'), 'must be one of')
         self.refused(lambda d: d['map'].pop('consumes'), 'consumes is required')
         self.refused(lambda d: d['mirror']['sheets'][0].update(resource='a//b'), 'does not match')
+        self.refused(lambda d: d['commands'].pop('map'), 'map is required')
+        self.refused(lambda d: d.pop('map'), 'must not match')
+        self.refused(lambda d: d['mirror']['schemas'].pop('contracts'), 'contracts is required')
+        self.refused(lambda d: d['mirror']['schemas'].update(source='inferred'), 'must not match')
+        self.refused(lambda d: d['mirror']['sheets'][0].pop('contract'), 'contract is required')
         self.refused(lambda d: d.update(interface=2), 'must be 1')
         self.refused(lambda d: d.update(secret='x'), 'secret is not allowed')
 

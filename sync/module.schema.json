@@ -4,7 +4,7 @@
   "title": "Sync module manifest (module.toml), interface 1",
   "description": "See specs/sync-modules.md. Credentials are named, never given.",
   "type": "object",
-  "required": ["interface", "id", "vendor", "direction", "commands", "mirror", "map"],
+  "required": ["interface", "id", "vendor", "direction", "commands", "mirror"],
   "additionalProperties": false,
   "properties": {
     "interface": {"const": 1},
@@ -20,7 +20,7 @@
     "offline_stub": {"type": "string", "pattern": "^[A-Z][A-Z0-9_]*$"},
     "commands": {
       "type": "object",
-      "required": ["mirror", "validate", "map"],
+      "required": ["mirror", "validate"],
       "additionalProperties": false,
       "properties": {
         "mirror": {"$ref": "#/$defs/command"},
@@ -40,18 +40,20 @@
         "branch": {"type": "string", "minLength": 1},
         "schemas": {
           "type": "object",
-          "required": ["source", "contracts"],
+          "required": ["source"],
           "additionalProperties": false,
           "properties": {
-            "source": {"enum": ["hand-written", "generated"]},
+            "source": {"enum": ["hand-written", "generated", "inferred"]},
             "contracts": {"type": "string", "minLength": 1},
             "generate": {"$ref": "#/$defs/command"}
           },
           "allOf": [
             {"if": {"properties": {"source": {"const": "generated"}}},
-             "then": {"required": ["generate"]}},
-            {"if": {"properties": {"source": {"const": "hand-written"}}},
-             "then": {"not": {"required": ["generate"]}}}
+             "then": {"required": ["generate"]},
+             "else": {"not": {"required": ["generate"]}}},
+            {"if": {"properties": {"source": {"const": "inferred"}}},
+             "then": {"not": {"required": ["contracts"]}},
+             "else": {"required": ["contracts"]}}
           ]
         },
         "sheets": {
@@ -59,7 +61,7 @@
           "minItems": 1,
           "items": {
             "type": "object",
-            "required": ["name", "contract", "resource"],
+            "required": ["name", "resource"],
             "additionalProperties": false,
             "properties": {
               "name": {"$ref": "#/$defs/sheet"},
@@ -72,7 +74,9 @@
       },
       "allOf": [
         {"if": {"properties": {"mode": {"const": "incremental"}}},
-         "then": {"required": ["watermark_sheet"]}}
+         "then": {"required": ["watermark_sheet"]}},
+        {"if": {"properties": {"schemas": {"properties": {"source": {"const": "inferred"}}}}},
+         "else": {"properties": {"sheets": {"items": {"required": ["contract"]}}}}}
       ]
     },
     "map": {
@@ -116,7 +120,10 @@
     {"if": {"properties": {"direction": {"const": "pull"}}},
      "then": {"properties": {"commands": {"not": {"required": ["push"]}}}}},
     {"if": {"properties": {"direction": {"const": "pull-push"}}},
-     "then": {"properties": {"commands": {"required": ["push"]}}}}
+     "then": {"properties": {"commands": {"required": ["push"]}}}},
+    {"if": {"required": ["map"]},
+     "then": {"properties": {"commands": {"required": ["map"]}}},
+     "else": {"properties": {"commands": {"not": {"required": ["map"]}}}}}
   ],
   "$defs": {
     "command": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
