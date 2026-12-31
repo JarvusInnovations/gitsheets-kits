@@ -21,6 +21,7 @@
 # 5. --apply-deletions deletes what was not edited here, and only that
 # 6. settling: agreeing by hand lets the rest of the source's change in;
 #    --keep-local and --take-source
+# 7. with the mirror's history fetched into the workspace, reconcile takes over
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 kit=$(cd "$here/../../.." && pwd)
@@ -150,6 +151,16 @@ check "and stays settled" "grep -q '^total: 0 added, 0 updated, 0 merged, .* 0 c
 t=$(tip)
 import --take-source harvest:time_entries/999
 check "a reference that names nothing: exit 2, nothing written" "[ $rc -eq 2 ] && [ \"\$(tip)\" = $t ]"
+
+echo "== 7. moving on to a mirror in the workspace"
+git -C "$ws" fetch -q "$m" main:mirror/harvest
+run() { python3 -I "$kit/sync/run.py" "$@" > "$work/out" 2> "$work/err"; rc=$?; }
+run reconcile harvest "$ws" --source harvest --mirror mirror/harvest
+check "reconcile takes over from the import file, with no --base and no changes" "[ $rc -eq 0 ] && grep -q '^total: 0 added, 0 updated, 0 merged, 0 deleted, 0 moved, .* 0 conflicts' '$work/out' && ! has .sync/imports/harvest.toml && has .gitsheets/sources/harvest.toml" || cat "$work/err" "$work/out"
+run check "$ws"
+check "and check passes" "[ $rc -eq 0 ]" || cat "$work/out"
+import
+check "import is refused from then on" "[ $rc -eq 2 ] && grep -q 'use reconcile' '$work/err'"
 
 if [ "$fail" -eq 0 ]; then echo "== all tests passed"; else echo "== FAILED"; fi
 exit "$fail"
