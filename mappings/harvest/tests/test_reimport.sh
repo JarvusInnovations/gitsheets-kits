@@ -40,7 +40,7 @@ fail=0
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.invalid
 export GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.invalid
 check() { if eval "$2"; then echo "ok: $1"; else echo "FAIL: $1"; fail=1; fi; }
-ids() { ( cd "$1" && find . -path ./.git -prune -o -name '*.toml' -print | grep -v '^./.gitsheets' | sort ); }
+ids() { ( cd "$1" && find . \( -path ./.git -o -path ./.sync \) -prune -o -name '*.toml' -print | grep -v '^./.gitsheets' | sort ); }
 r() { jq -r "$1" "$work/a/report.json"; }
 ts="$work/a/repo/time-entries"
 
