@@ -1,0 +1,12 @@
+# Where each record is filed, for a new mirror. The path is the key other
+# records refer to, so it is made only of facts that cannot change. A sheet not
+# named here is filed by Xero's id alone: lists, and the many sheets Xero gives
+# no creation time for (README.md, *Laying out the mirror*).
+
+[sheets.bank-transfers]
+path = "${{ created_year }}/${{ created_month }}/${{ BankTransferID }}"
+fields = { created_year = "CreatedDateUTC:year", created_month = "CreatedDateUTC:month" }
+
+[sheets.journals]
+path = "${{ created_year }}/${{ created_month }}/${{ JournalID }}"
+fields = { created_year = "CreatedDateUTC:year", created_month = "CreatedDateUTC:month" }

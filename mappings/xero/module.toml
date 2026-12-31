@@ -1,0 +1,185 @@
+# The Xero sync module (specs/sync-modules.md). It mirrors only: it maps nothing.
+# Each sheet's schema is inferred from its records and kept in the mirror
+# (specs/sync-modules.md, *Raw mirrors*). Credentials are named, never given.
+interface = 1
+id = "xero"
+vendor = "xero.com"
+description = "Xero accounting: every list the Accounting API offers for one organisation, and its files, fixed assets and projects."
+direction = "pull"
+credentials = ["XERO_CLIENT_ID", "XERO_CLIENT_SECRET", "XERO_REFRESH_TOKEN", "XERO_TENANT_ID"]
+
+[commands]
+mirror = ["xero_sync.py", "mirror"]
+validate = ["xero_sync.py", "validate"]
+
+[mirror]
+mode = "incremental"
+watermark_sheet = "sync-collections"
+sheet_configs = "sheets"
+branch = "mirror/xero"
+
+[mirror.schemas]
+source = "inferred"
+
+# Read in this order. key is the field holding Xero's own id, unique in its
+# sheet. The path, which other records refer to, is the layout's (layout.toml).
+
+[[mirror.sheets]]
+name = "organisation"
+resource = "Organisation"
+key = "OrganisationID"
+
+[[mirror.sheets]]
+name = "users"
+resource = "Users"
+key = "UserID"
+
+[[mirror.sheets]]
+name = "currencies"
+resource = "Currencies"
+key = "Code"
+
+[[mirror.sheets]]
+name = "tax-rates"
+resource = "TaxRates"
+key = "TaxType"
+
+[[mirror.sheets]]
+name = "accounts"
+resource = "Accounts"
+key = "AccountID"
+
+[[mirror.sheets]]
+name = "tracking-categories"
+resource = "TrackingCategories"
+key = "TrackingCategoryID"
+
+[[mirror.sheets]]
+name = "branding-themes"
+resource = "BrandingThemes"
+key = "BrandingThemeID"
+
+[[mirror.sheets]]
+name = "payment-services"
+resource = "PaymentServices"
+key = "PaymentServiceID"
+
+[[mirror.sheets]]
+name = "items"
+resource = "Items"
+key = "ItemID"
+
+[[mirror.sheets]]
+name = "contact-groups"
+resource = "ContactGroups"
+key = "ContactGroupID"
+
+[[mirror.sheets]]
+name = "contacts"
+resource = "Contacts"
+key = "ContactID"
+
+[[mirror.sheets]]
+name = "invoices"
+resource = "Invoices"
+key = "InvoiceID"
+
+[[mirror.sheets]]
+name = "credit-notes"
+resource = "CreditNotes"
+key = "CreditNoteID"
+
+[[mirror.sheets]]
+name = "quotes"
+resource = "Quotes"
+key = "QuoteID"
+
+[[mirror.sheets]]
+name = "purchase-orders"
+resource = "PurchaseOrders"
+key = "PurchaseOrderID"
+
+[[mirror.sheets]]
+name = "repeating-invoices"
+resource = "RepeatingInvoices"
+key = "RepeatingInvoiceID"
+
+[[mirror.sheets]]
+name = "linked-transactions"
+resource = "LinkedTransactions"
+key = "LinkedTransactionID"
+
+[[mirror.sheets]]
+name = "payments"
+resource = "Payments"
+key = "PaymentID"
+
+[[mirror.sheets]]
+name = "batch-payments"
+resource = "BatchPayments"
+key = "BatchPaymentID"
+
+[[mirror.sheets]]
+name = "prepayments"
+resource = "Prepayments"
+key = "PrepaymentID"
+
+[[mirror.sheets]]
+name = "overpayments"
+resource = "Overpayments"
+key = "OverpaymentID"
+
+[[mirror.sheets]]
+name = "bank-transactions"
+resource = "BankTransactions"
+key = "BankTransactionID"
+
+[[mirror.sheets]]
+name = "bank-transfers"
+resource = "BankTransfers"
+key = "BankTransferID"
+
+[[mirror.sheets]]
+name = "manual-journals"
+resource = "ManualJournals"
+key = "ManualJournalID"
+
+[[mirror.sheets]]
+name = "receipts"
+resource = "Receipts"
+key = "ReceiptID"
+
+[[mirror.sheets]]
+name = "expense-claims"
+resource = "ExpenseClaims"
+key = "ExpenseClaimID"
+
+[[mirror.sheets]]
+name = "budgets"
+resource = "Budgets"
+key = "BudgetID"
+
+[[mirror.sheets]]
+name = "journals"
+resource = "Journals"
+key = "JournalID"
+
+[[mirror.sheets]]
+name = "files"
+resource = "Files"
+key = "Id"
+
+[[mirror.sheets]]
+name = "files-folders"
+resource = "Folders"
+key = "Id"
+
+[[mirror.sheets]]
+name = "assets"
+resource = "Assets"
+key = "assetId"
+
+[[mirror.sheets]]
+name = "projects"
+resource = "projects"
+key = "projectId"
