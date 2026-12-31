@@ -1,9 +1,10 @@
 ---
-status: in-progress
+status: done
 depends: [sync-modules]
 specs:
   - specs/sync-modules.md
   - specs/principles.md
+pr: 15
 ---
 
 # Plan: a Xero module that mirrors straight from the API
@@ -40,7 +41,7 @@ files; a mirror of the books as they stood on a past date.
 - [x] A 429 is waited out as asked; a spent day stops the run, and the next one goes on
 - [x] A new layout files the sheet anew; two records at one path and one id at two paths are refused
 - [x] Against a real organisation of about 45,000 records: read whole, validated, second run without a commit, and attached to a workspace branch with gitsheets' reconcile
-- [ ] CI passes on the pull request
+- [x] CI passes on the pull request
 
 ## Risks / unknowns
 
@@ -53,3 +54,8 @@ files; a mirror of the books as they stood on a past date.
 - Xero answers `Organisation` with a list named `Organisations`. The first version read a missing list as an empty one; it is now an error.
 - gitsheets needs every field a path uses to be required by the sheet's schema. That is why a missing date becomes `none` and is not left out.
 - `git update-index` was run once per file in `write_tree`; it now takes all of them at once, because filing a large sheet anew touches every record.
+- `mappings/harvest/tests/test_import.sh` compares a sorted list of paths, so it passes only in the C locale, as in CI; elsewhere run it with `LC_ALL=C`.
+
+## Follow-ups
+
+- None
