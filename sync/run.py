@@ -189,6 +189,7 @@ def bring_in(m, source, repo, tip, mrepo, mirror, base, before, opts, strict):
     the same work, and only the caller's last step differs. mrepo is the
     repository holding the mirror, which may be the workspace's. Returns
     (tree, skipped, state for the next run, rows, lines)."""
+    sl.require_axi()
     wtree = sl.Tree(repo, tip)
     produced = [p['sheet'] for p in m.produces]
     for p in m.produces:

@@ -5,6 +5,7 @@
 #   mappings/harvest/tests/test_import.sh
 #   SHEETS_AXI="npx -y -p gitsheets-axi@latest gitsheets-axi" mappings/harvest/tests/test_import.sh
 #
+# 0. a gitsheets-axi older than 2.21 is refused
 # 1. a first import into an empty workspace; the same import again changes
 #    nothing; the mirror's repository is not written to
 # 2. a workspace that does not record its last mirror commit is refused
@@ -47,6 +48,11 @@ cp -R "$kit/ledger/.gitsheets/." "$ws/.gitsheets/"
 rm "$ws/.gitsheets/week-approvals.toml"
 ( cd "$ws" && git init -q -b data && git add -A && git commit -q -m sheets )
 ana=time-entries/ana-lima/2026/03 ben=time-entries/ben-okafor/2026/03
+
+echo "== 0. an older gitsheets-axi"
+printf '#!/bin/sh\necho 2.16.0\n' > "$work/old-axi"; chmod +x "$work/old-axi"
+t=$(tip); SHEETS_AXI="$work/old-axi" import
+check "is refused, naming the version needed" "[ $rc -eq 2 ] && grep -q '2.21 or later is needed, found 2.16.0' '$work/err' && [ \"\$(tip)\" = $t ]"
 
 echo "== 1. a first import, twice"
 refs=$(git -C "$m" for-each-ref)

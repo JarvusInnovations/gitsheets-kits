@@ -11,7 +11,7 @@ commands read them.
     references    Ref, parse_ref, format_ref, Resolver, references_in
     checks        check_lineage, check_references, check_claims
     paging        stub_get, fetch_pages
-    gitsheets     upsert, delete
+    gitsheets     require_axi, upsert, delete
 """
 import contextlib
 import dataclasses
@@ -774,6 +774,21 @@ def fetch_pages(get, url, items, next_link, total=None, same_origin=True):
 
 def axi():
     return shlex.split(os.environ.get('SHEETS_AXI', 'gitsheets-axi'))
+
+
+MIN_AXI = (2, 21)
+
+
+def require_axi():
+    """Refuse to write records with a gitsheets-axi older than the kit is tested with."""
+    try:
+        out = subprocess.run(axi() + ['--version'], capture_output=True, text=True).stdout
+    except OSError as err:
+        raise SyncError(f'cannot run gitsheets-axi: {err}', 2)
+    m = re.search(r'(\d+)\.(\d+)\.\d+', out)
+    if not m or tuple(map(int, m.groups())) < MIN_AXI:
+        raise SyncError(f'gitsheets-axi {".".join(map(str, MIN_AXI))} or later is needed, found '
+                        f'{m.group(0) if m else "no version"}; nothing was changed', 2)
 
 
 def upsert(repo, branch, sheet, records, message):

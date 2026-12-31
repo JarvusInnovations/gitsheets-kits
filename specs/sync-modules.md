@@ -198,7 +198,8 @@ record that is added, updated, merged, moved, deleted, kept or in conflict, with
 never values; both print the counts by sheet and in total. A real run prints lines only for
 conflicts and waiting deletions.
 
-**All or nothing.** Any refusal (a record its sheet does not accept, a deletion of something
+**All or nothing.** A run needs gitsheets-axi 2.21 or later and refuses an older one (exit 2)
+before it reads a record. Any refusal (a record its sheet does not accept, a deletion of something
 still referred to) leaves the working branch where it was. The same run twice changes nothing
 the second time and makes no commit.
 
