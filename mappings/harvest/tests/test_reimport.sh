@@ -25,9 +25,11 @@
 # 4. --negative-hours refuse leaves negative entries out and lists them
 # 5. a mirror that does not validate is refused, and nothing is written;
 #    without a company record no cost rate is mapped
-# 6. rename a project and the client in a copy of the mirror, map again with
-#    --existing, load into the same repositories: every id and path is
-#    unchanged, the renamed records carry the new names, nothing is duplicated
+# 6. rename a project and the client in the mirror and import again into a
+#    workspace holding the same records: every id and path is unchanged, the
+#    renamed records carry the new names, nothing is duplicated; load.sh
+#    refuses to load over existing repositories
+#    (test_import.sh has what an import does with edits made in the workspace)
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 map="$here/../harvest_to_timesheet.py"
@@ -140,32 +142,38 @@ check "cost rates are not mapped, and counted" "[ \"\$(jq '.issues.cost_rate_wit
 check "every entry then has no cost rate" "[ \"\$(jq '.rate_lookup.cost_rate.none' '$work/nc/report.json')\" = 7 ]"
 
 echo "== 6. re-import after a rename"
-cp -R "$work/mirror" "$work/renamed"
-sed -i 's/^name = "Website rebuild"$/name = "Website relaunch"/' "$work/renamed/projects/1/101.toml"
-sed -i 's/^name = "Acme Corporation"$/name = "Acme Holdings"/' "$work/renamed/clients/1.toml"
-( cd "$work/renamed" && git commit -q -am renamed )
-before_ts=$(ids "$work/a/repo"); before_l=$(ids "$work/a/ledger")
-python3 -I "$map" "$work/renamed" "$work/a" --existing "$work/a/repo" --existing-ledger "$work/a/ledger" > /dev/null
-"$load" "$work/a" > /dev/null
-check "no timesheet record moved or was added" "[ \"\$(ids '$work/a/repo')\" = \"\$before_ts\" ]"
-check "no ledger record moved or was added" "[ \"\$(ids '$work/a/ledger')\" = \"\$before_l\" ]"
+"$load" "$work/a" > /dev/null 2>"$work/load.err" && rc=0 || rc=$?
+check "load.sh refuses repositories that exist, and points at import" "[ $rc -eq 2 ] && grep -q 'sync/run.py import' '$work/load.err'"
+# One workspace holding both kits' sheets and the records loaded above.
+ws="$work/ws"
+mkdir "$ws"
+cp -R "$work/a/repo/." "$ws/"; rm -rf "$ws/.git"
+( cd "$work/a/ledger" && tar cf - --exclude=.git . ) | ( cd "$ws" && tar xf - )
+( cd "$ws" && git init -q -b data && git add -A && git commit -q -m "first load" )
+first=$(git -C "$work/mirror" rev-parse HEAD)
+import() { python3 -I "$here/../../../sync/run.py" import harvest "$ws" --source harvest "$@" > "$work/import.out" && git -C "$ws" reset -q --hard; }
+sed -i 's/^name = "Website rebuild"$/name = "Website relaunch"/' "$work/mirror/projects/1/101.toml"
+sed -i 's/^name = "Acme Corporation"$/name = "Acme Holdings"/' "$work/mirror/clients/1.toml"
+( cd "$work/mirror" && git commit -q -am renamed )
+before=$(ids "$ws")
+import --mirror-repo "$work/mirror" --mirror main --base "$first"
+check "no record moved or was added" "[ \"\$(ids '$ws')\" = \"\$before\" ]"
 check "renamed project kept its id, with the new name" \
-  "grep -q '^name = \"Website relaunch\"' '$work/a/repo/projects/website-rebuild.toml'"
-check "renamed client kept its id, with the new name" \
-  "grep -q '^name = \"Acme Holdings\"' '$work/a/repo/clients/acme-corporation.toml'"
+  "grep -q '^name = \"Website relaunch\"' '$ws/projects/website-rebuild.toml'"
+check "renamed client kept its id, with the new name, and so did its customer" \
+  "grep -q '^name = \"Acme Holdings\"' '$ws/clients/acme-corporation.toml' && grep -q '^name = \"Acme Holdings\"' '$ws/customers/acme-corporation.toml'"
 check "time entries still point at the same project" \
-  "grep -q '^project = \"website-rebuild\"' '$ts/ana-lima/2026/03/02/harvest-5001.toml'"
-check "existing ids were reused, not derived" "[ \"\$(r '.issues.projects_kept_existing_id')\" = 3 ]"
-check "unchanged starting rates are not duplicated on re-import" "[ \"\$(r '.issues.starting_rate_unchanged_kept_existing')\" = 4 ] && [ \"\$(r '.output.rates')\" = 0 ] && [ \"\$(ls '$work/a/repo/rates' | wc -l)\" = 4 ]"
+  "grep -q '^project = \"website-rebuild\"' '$ws/time-entries/ana-lima/2026/03/02/harvest-5001.toml'"
+check "only the three renamed records changed" "grep -q '^total: 0 added, 3 updated, 0 merged, 0 deleted, 0 moved, ' '$work/import.out'"
+check "unchanged starting rates are not duplicated on re-import" "[ \"\$(ls '$ws/rates' | wc -l)\" = 4 ]"
 
 echo "== 7. re-import after a rate changed"
-cp -R "$work/renamed" "$work/repriced"
-sed -i 's/^hourly_rate = 140.0$/hourly_rate = 145.0/' "$work/repriced/project-user-assignments/102/4002.toml"
-( cd "$work/repriced" && git commit -q -am repriced )
-python3 -I "$map" "$work/repriced" "$work/a" --existing "$work/a/repo" --existing-ledger "$work/a/ledger" > /dev/null
-"$load" "$work/a" > /dev/null
-check "a changed rate gets a new record from the export run's date; the old one is kept" "grep -qx 'amount = 14500' '$rt/harvest-p102-u12-20260425.toml' && grep -qx 'starts_on = \"2026-04-25\"' '$rt/harvest-p102-u12-20260425.toml' && grep -qx 'amount = 14000' '$rt/harvest-p102-u12.toml' && [ \"\$(r '.issues.starting_rate_unchanged_kept_existing')\" = 3 ]"
-check "time before the change keeps the old rate: one rate each, none ambiguous" "python3 -I '$here/../../../tools/check_rates.py' '$work/a/repo' | grep -qx 'billable rate (billable entries not yet billed): one 2, none 0, ambiguous 0'"
+sed -i 's/^hourly_rate = 140.0$/hourly_rate = 145.0/' "$work/mirror/project-user-assignments/102/4002.toml"
+( cd "$work/mirror" && git commit -q -am repriced )
+import --mirror-repo "$work/mirror" --mirror main
+rt="$ws/rates"
+check "a changed rate gets a new record from the export run's date; the old one is kept" "grep -qx 'amount = 14500' '$rt/harvest-p102-u12-20260425.toml' && grep -qx 'starts_on = \"2026-04-25\"' '$rt/harvest-p102-u12-20260425.toml' && grep -qx 'amount = 14000' '$rt/harvest-p102-u12.toml' && [ \"\$(ls '$rt' | wc -l)\" = 5 ]"
+check "time before the change keeps the old rate: one rate each, none ambiguous" "python3 -I '$here/../../../tools/check_rates.py' '$ws' | grep -qx 'billable rate (billable entries not yet billed): one 2, none 0, ambiguous 0'"
 
 if [ "$fail" -eq 0 ]; then echo "== all tests passed"; else echo "== FAILED"; fi
 exit "$fail"
