@@ -2,7 +2,8 @@
 """Tests for the sync module library (sync/synclib.py), with no network and
 no gitsheets: manifests against their schema, both reference spellings, the
 stub mode and paging, source files, and the lineage, reference and
-claimed-exactly-once checks on repositories built with git plumbing.
+claimed-exactly-once checks on repositories built with git plumbing, and the
+three-way comparison (sync/threeway.py).
 
     python3 -I tests/test_sync_lib.py
 """
@@ -23,6 +24,7 @@ for k, v in {'GIT_AUTHOR_NAME': 'test', 'GIT_AUTHOR_EMAIL': 'test@example.invali
              'GIT_COMMITTER_NAME': 'test', 'GIT_COMMITTER_EMAIL': 'test@example.invalid'}.items():
     os.environ[k] = v
 import synclib as sl  # noqa: E402
+import threeway as tw  # noqa: E402
 
 with open(sl.SCHEMA_PATH) as fh:
     SCHEMA = json.load(fh)
@@ -321,6 +323,76 @@ class Checks(unittest.TestCase):
         self.assertEqual(data['reconciled'], self.m1)
         self.assertEqual([s['ref'] for s in data['skipped']], ['a', 'b'])
         self.assertEqual(sl.read_source(self.tree(), 'books')['module'], 'fake-books')
+
+
+
+class ThreeWay(unittest.TestCase):
+    B = {'id': 'a', 'origin': 'v:x:1', 'n': 1, 'm': 2, 'x': {'at': 'then', 'k': [1, 2]}}
+
+    def merge(self, ours, theirs, **kw):
+        return tw.merge_record(self.B, {**self.B, **ours}, {**self.B, **theirs}, **kw)
+
+    def test_fields_changed_on_different_sides_merge(self):
+        m = self.merge({'n': 5, 'mine': True}, {'m': 6, 'x': {'at': 'now', 'k': [1, 2]}})
+        self.assertEqual(m.conflicts, [])
+        self.assertEqual(m.record, {**self.B, 'n': 5, 'mine': True, 'm': 6, 'x': {'at': 'now', 'k': [1, 2]}})
+        self.assertEqual((m.taken, m.local), (['m', 'x.at'], ['mine', 'n']))
+
+    def test_a_field_removed_on_one_side_is_removed(self):
+        theirs = {k: v for k, v in self.B.items() if k != 'n'}
+        self.assertNotIn('n', tw.merge_record(self.B, {**self.B, 'm': 9}, theirs).record)
+
+    def test_same_change_on_both_sides_and_float_spelling_are_no_conflict(self):
+        self.assertEqual(self.merge({'n': 7}, {'n': 7.0}).conflicts, [])
+
+    def test_a_conflict_leaves_the_record_and_keeps_the_base_of_every_waiting_change(self):
+        m = self.merge({'n': 5}, {'n': 6, 'm': 3})
+        self.assertEqual((m.record['n'], m.record['m'], m.conflicts), (5, 2, ['n']))
+        self.assertEqual(m.base, {'n': tw.digest(1), 'm': tw.digest(2)})
+        # The next run's base is the source's version; the kept digests still say what changed.
+        theirs = {**self.B, 'n': 6, 'm': 3}
+        again = tw.merge_record(theirs, {**self.B, 'n': 5}, theirs, held=m.base)
+        self.assertEqual((again.conflicts, again.base), (['n'], m.base))
+        agreed = tw.merge_record(theirs, {**self.B, 'n': 6}, theirs, held=m.base)
+        self.assertEqual((agreed.conflicts, agreed.record), ([], theirs))
+
+    def test_fields_that_go_together(self):
+        self.assertEqual(self.merge({'n': 5}, {'m': 6}, units=[['n', 'm']]).conflicts, ['m', 'n'])
+        self.assertEqual(self.merge({'n': 5}, {}, units=[['n', 'm']]).conflicts, [])
+
+    def test_a_table_against_a_value_is_a_conflict(self):
+        self.assertTrue(self.merge({'x': 'flat'}, {'x': {'at': 'now', 'k': [1, 2]}}).conflicts)
+
+    def test_an_unknown_base_never_overwrites(self):
+        self.assertEqual(tw.merge_record(None, self.B, {**self.B, 'n': 2}).conflicts, ['n'])
+
+    def plan(self, theirs, ours, base=None, **kw):
+        after = tw.State()
+        p = tw.plan_sheet('s', base or {}, theirs, ours, kw.pop('foreign', set()), lambda ref: kw.get('gone'),
+                          kw.pop('before', tw.State()), after, **{k: v for k, v in kw.items() if k != 'gone'})
+        return p, after
+
+    def test_a_waiting_deletion_still_knows_later_whether_it_was_edited(self):
+        r = self.B['origin']
+        _p, after = self.plan({}, {r: [('a', self.B)]}, {r: self.B}, gone='deleted')
+        for ours, delete, removed in ((self.B, True, ['a']), ({**self.B, 'n': 9}, True, []), (self.B, False, [])):
+            p, _a = self.plan({}, {r: [('a', ours)]}, gone='deleted', before=after, delete=delete)
+            self.assertEqual(p.remove, removed)
+
+    def test_a_record_in_the_workspace_twice_is_left_until_told(self):
+        r = self.B['origin']
+        twice = {r: [('old/a', self.B), ('new/a', self.B)]}
+        p, _a = self.plan({r: self.B}, twice, {r: self.B})
+        self.assertEqual((p.write, p.remove, p.counts['conflicts']), ([], [], 1))
+        p, _a = self.plan({r: self.B}, twice, {r: self.B}, take={r})
+        self.assertEqual((p.write, p.old_paths), ([self.B], {'a': ['old/a', 'new/a']}))
+
+    def test_open_state_round_trips_through_the_files(self):
+        st = tw.State({('s', 'v:x:1'): {'kind': 'fields', 'base': {'x.at': 'd1', 'n': ''}},
+                       ('s', 'v:x:2'): {'kind': 'id-taken', 'base': {}}}, {('s', 'v:x:3'): 'd2'})
+        for text in (sl.render_import('b', 'fake-books', '0' * 40, st),
+                     sl.render_source('b', 'fake-books', '0' * 40, [{'ref': 'r', 'reason': 'x'}], st)):
+            self.assertEqual(tw.State.read(tomllib.loads(text.decode())), st)
 
 
 if __name__ == '__main__':

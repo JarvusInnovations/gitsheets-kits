@@ -8,6 +8,7 @@ convention in specs/sync-modules.md:
     fake_books.py mirror <repo> --branch <branch>
     fake_books.py validate <repo> --branch <branch>
     fake_books.py map <repo> <out-dir> --branch <ref> [--source <name>] [--existing <dir>]
+                      [--previous <commit>] [--unsettled <file>]
     fake_books.py push <workspace> --changes <file> --receipt <file> [--dry-run]
     fake_books.py generate-schemas
 
@@ -188,6 +189,8 @@ def main():
     p.add_argument('--branch', required=True)
     p.add_argument('--source', default='fake-books')
     p.add_argument('--existing')
+    p.add_argument('--previous')   # each customer comes from one contact, so neither is needed
+    p.add_argument('--unsettled')
     p.set_defaults(fn=cmd_map)
     p = sub.add_parser('push')
     p.add_argument('workspace')

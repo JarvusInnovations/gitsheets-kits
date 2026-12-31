@@ -7,11 +7,11 @@ commands read them.
 
     manifests     load_manifest, find_module, validate_schema
     git           Tree, rev, temp_branch, write_tree, init_mirror, reconcile_commit
-    sources       read_source, render_source, sources_in
+    sources       read_source, render_source, sources_in, read_import, render_import
     references    Ref, parse_ref, format_ref, Resolver, references_in
     checks        check_lineage, check_references, check_claims
     paging        stub_get, fetch_pages
-    gitsheets     upsert
+    gitsheets     upsert, delete
 """
 import contextlib
 import dataclasses
@@ -29,6 +29,7 @@ KIT = os.path.dirname(HERE)
 SCHEMA_PATH = os.path.join(HERE, 'module.schema.json')
 MANIFEST = 'module.toml'
 SOURCES_DIR = '.gitsheets/sources'
+IMPORTS_DIR = '.gitsheets/imports'
 TRAILER = 'Reconciled'
 TMP_PREFIX = 'sync-tmp/'
 
@@ -287,7 +288,7 @@ def temp_branch(repo, commit):
 
 def write_tree(repo, base, files):
     """A tree: base (a tree-ish, or None for empty) with files set (path ->
-    bytes) or removed (path -> None). Uses a private index; the repository's
+    bytes, or the id of a blob already there) or removed (path -> None). Uses a private index; the repository's
     index and working tree are not touched."""
     with tempfile.TemporaryDirectory() as tmp:
         env = {'GIT_INDEX_FILE': os.path.join(tmp, 'index')}
@@ -297,7 +298,8 @@ def write_tree(repo, base, files):
             if content is None:
                 git(repo, 'update-index', '--force-remove', '--', path, env=env)
             else:
-                sha = git(repo, 'hash-object', '-w', '--stdin', input=content).decode().strip()
+                sha = content if isinstance(content, str) else \
+                    git(repo, 'hash-object', '-w', '--stdin', input=content).decode().strip()
                 git(repo, 'update-index', '--add', '--cacheinfo', f'100644,{sha},{path}', env=env)
         return git(repo, 'write-tree', env=env).decode().strip()
 
@@ -354,12 +356,40 @@ def _toml_str(s):
     return json.dumps(s, ensure_ascii=False)
 
 
-def render_source(name, module, reconciled, skipped=()):
-    """A source file, canonical: keys sorted, skipped sorted by ref."""
-    lines = [f'module = {_toml_str(module)}', f'name = {_toml_str(name)}', f'reconciled = {_toml_str(reconciled)}']
+def _render(head, skipped, state):
+    lines = [f'{k} = {_toml_str(v)}' for k, v in sorted(head.items())]
+    for (sheet, ref), c in sorted(state.conflicts.items() if state else ()):
+        lines += ['', '[[conflicts]]', f'kind = {_toml_str(c["kind"])}', f'ref = {_toml_str(ref)}',
+                  f'sheet = {_toml_str(sheet)}']
+        if c['base']:
+            lines += ['', '[conflicts.base]'] + [f'{_toml_str(k)} = {_toml_str(v)}' for k, v in sorted(c['base'].items())]
+    for (sheet, ref), base in sorted(state.gone.items() if state else ()):
+        lines += ['', '[[gone]]', f'base = {_toml_str(base)}', f'ref = {_toml_str(ref)}', f'sheet = {_toml_str(sheet)}']
     for s in sorted(skipped, key=lambda s: (s['ref'], s['reason'])):
         lines += ['', '[[skipped]]', f'reason = {_toml_str(s["reason"])}', f'ref = {_toml_str(s["ref"])}']
     return ('\n'.join(lines) + '\n').encode()
+
+
+def render_source(name, module, reconciled, skipped=(), state=None):
+    """A source file, canonical: keys sorted; what a reconcile left open
+    (state, a threeway.State) and skipped sorted by ref."""
+    return _render({'module': module, 'name': name, 'reconciled': reconciled}, skipped, state)
+
+
+def import_path(name):
+    return f'{IMPORTS_DIR}/{name}.toml'
+
+
+def render_import(name, module, imported, state=None):
+    """An import file: which commit of a mirror kept in another repository the
+    workspace was last brought up to. Not a source file: nothing in this
+    repository holds that commit, so no reference can resolve through it."""
+    return _render({'module': module, 'name': name, 'imported': imported}, (), state)
+
+
+def read_import(tree, name):
+    p = import_path(name)
+    return tomllib.loads(tree.read([p])[0]) if tree.has(p) else None
 
 
 def read_source(tree, name):
@@ -679,7 +709,7 @@ def check_lineage(repo, branch):
             changed = git(repo, 'diff-tree', '-r', '--no-commit-id', '--name-only', '-z', parents[0], sha)
             mirror_trees = [Tree(repo, m) for m in pins.values() if rev(repo, m)]
             for path in filter(None, changed.decode().split('\0')):
-                if path.startswith(SOURCES_DIR + '/'):
+                if path.startswith((SOURCES_DIR + '/', IMPORTS_DIR + '/')):
                     continue
                 if not any(r == '' or path.startswith(r + '/') for r in roots) or path.startswith('.gitsheets/'):
                     errs.append(f'{short}: changes {path}, which is not a working record')
@@ -749,12 +779,23 @@ def axi():
 def upsert(repo, branch, sheet, records, message):
     """Upsert records into a sheet on a named branch: one commit, none when
     nothing changed. Records are validated by the sheet's config."""
-    data = ''.join(json.dumps(r, sort_keys=True, ensure_ascii=False) + '\n' for r in records)
+    data = ''.join(json.dumps(r, sort_keys=True, ensure_ascii=False, default=lambda d: d.isoformat()) + '\n' for r in records)
     if not data:
         return
-    r = subprocess.run(axi() + ['--branch', branch, 'upsert', sheet, '--message', message],
-                       cwd=repo, input=data.encode(), capture_output=True)
+    _axi_write(repo, ['--branch', branch, 'upsert', sheet, '--message', message], data, f'{sheet}: the upsert was refused')
+
+
+def delete(repo, branch, sheet, paths, message):
+    """Delete records by path within their sheet, in one commit. Refused while
+    another record still refers to one of them."""
+    if paths:
+        _axi_write(repo, ['--branch', branch, 'delete', sheet, '--stdin', '--message', message],
+                   ''.join(p + '\n' for p in paths), f'{sheet}: the delete was refused')
+
+
+def _axi_write(repo, args, data, refused):
+    r = subprocess.run(axi() + args, cwd=repo, input=data.encode(), capture_output=True)
     if r.returncode != 0:
         out = (r.stdout + r.stderr).decode()
         why = '; '.join(line[7:] for line in out.splitlines() if line.startswith('error: ')) or out.strip()
-        raise SyncError(f'{sheet}: the upsert was refused: {why}')
+        raise SyncError(f'{refused}: {why}')
