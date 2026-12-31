@@ -2,7 +2,7 @@
 # Bring an existing Harvest mirror up to date from the Harvest API v2.
 #
 #   mappings/harvest/sync.sh <mirror-repo> [--branch <name>] [--since <time>] [--margin <seconds>] [--dry-run]
-#   mappings/harvest/sync.sh <mirror-repo> [--branch <name>] --reconcile <sheet> [--from <date> --to <date>]
+#   mappings/harvest/sync.sh <mirror-repo> [--branch <name>] --reconcile <sheet> [--from <date> --to <date>] [--remove]
 #
 # Credentials come from the environment only: HARVEST_ACCESS_TOKEN and
 # HARVEST_ACCOUNT_ID. They are handed to curl on a pipe, never on a command
@@ -15,6 +15,11 @@
 #
 #   GET /v2/users  /v2/clients  /v2/projects  /v2/tasks
 #   GET /v2/time_entries  /v2/invoices  /v2/expenses  /v2/estimates
+#
+# Then the rates each project is set up with, whole on every run, with no
+# updated_since, so a mirror whose earlier runs did not ask for them catches up:
+#
+#   GET /v2/task_assignments  /v2/user_assignments
 #
 # Then two child resources, listed per parent with no updated_since, every page:
 #
@@ -55,12 +60,16 @@
 # record is the watermark and the audit trail.
 #
 # Deletions. Harvest's list endpoints never report deleted records, so a sync
-# never deletes. --reconcile does not cover the child sheets. --reconcile <sheet> lists every id Harvest returns for the
+# never deletes. --reconcile <sheet> covers every sheet but the child sheets. It lists every id Harvest returns for the
 # sheet (in a window, for the dated sheets: time-entries and expenses by
 # spent_date, invoices and estimates by issue_date, with --from and --to) and
 # reports the ids the mirror holds in the same window that Harvest no longer
 # returns, and the ones Harvest has that the mirror lacks. It writes nothing,
 # and exits 1 when the mirror holds records Harvest no longer returns.
+# With --remove it takes those records out of the mirror, in one commit, and
+# exits 0. It asks Harvest for each one by id first and removes only on a 404: a
+# record that still exists (its date moved out of the window) is kept and
+# named. It refuses when Harvest returned nothing at all for the window.
 #
 # --dry-run fetches (GET only) and prints, per sheet, what was fetched and
 # how many records an upsert would change or move; it writes nothing.
@@ -91,7 +100,7 @@ SL_USER_AGENT='gitsheets-kits harvest sync'
 . "$here/../../sync/synclib.sh"
 
 die() { sl_die "$@"; }
-usage() { sed -n '3,4p' "$0" | sed 's/^# */usage: /' >&2; exit 2; }
+usage() { sed -n '4,5p' "$0" | sed 's/^# */usage: /' >&2; exit 2; }
 log() { sl_log "$@"; }
 
 # The request headers, on stdout, for curl to read from a pipe.
@@ -101,21 +110,23 @@ sl_auth_headers() {
 
 [ $# -ge 1 ] || usage
 repo=$1; shift
-branch= since= margin=300 dry=0 reconcile= from= to=
+branch= since= margin=300 dry=0 reconcile= from= to= remove=0
 while [ $# -gt 0 ]; do
   case $1 in
     --branch) [ $# -ge 2 ] || usage; branch=$2; shift 2 ;;
     --since) [ $# -ge 2 ] || usage; since=$2; shift 2 ;;
     --margin) [ $# -ge 2 ] || usage; margin=$2; shift 2 ;;
     --dry-run) dry=1; shift ;;
+    --remove) remove=1; shift ;;
     --reconcile) [ $# -ge 2 ] || usage; reconcile=$2; shift 2 ;;
     --from) [ $# -ge 2 ] || usage; from=$2; shift 2 ;;
     --to) [ $# -ge 2 ] || usage; to=$2; shift 2 ;;
-    -h|--help) sed -n '2,82p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,/^set -euo/p' "$0"; exit 0 ;;
     *) usage ;;
   esac
 done
 [[ $margin =~ ^[0-9]+$ ]] || usage
+[ "$remove" = 0 ] || [ -n "$reconcile" ] || usage
 repo=$(cd "$repo" 2>/dev/null && pwd) || { echo "sync: no such directory" >&2; exit 2; }
 [ -n "$branch" ] || branch=$(git -C "$repo" branch --show-current)
 git -C "$repo" rev-parse --verify -q "refs/heads/$branch" >/dev/null || die "no branch $branch in the mirror"
@@ -131,6 +142,8 @@ axi() { sl_axi "$@"; }
 SHEETS="users:users: clients:clients: projects:projects: tasks:tasks:
 time-entries:time_entries:spent_date invoices:invoices:issue_date
 expenses:expenses:spent_date estimates:estimates:issue_date"
+# Listed whole on every run.
+WHOLE="project-task-assignments:task_assignments: project-user-assignments:user_assignments:"
 # Child resources: sheet:parent resource:child path:list key:parent id field
 CHILDREN="invoice-payments:invoices:payments:invoice_payments:invoice_id
 user-cost-rates:users:cost_rates:cost_rates:user_id"
@@ -161,6 +174,7 @@ path_expr() {
     expenses)         echo '"\(.spent_date[0:4])/\(.spent_date[5:7])/\(.id)"' ;;
     invoices|estimates) echo '"\(.issue_date[0:4])/\(.id)"' ;;
     invoice-payments) echo '"\(.invoice_id)/\(.id)"' ;;
+    project-*-assignments) echo '"\(.project_id)/\(.id)"' ;;
     user-cost-rates)  echo '"\(.user_slug)/\(.id)"' ;;
     *)                echo '"\(.id)"' ;;
   esac
@@ -171,7 +185,7 @@ sheet_root() { sl_sheet_root "$@"; }
 # ------------------------------------------------------------- reconcile ----
 if [ -n "$reconcile" ]; then
   res= field=
-  for s in $SHEETS; do
+  for s in $SHEETS $WHOLE; do
     IFS=: read -r sn r f <<<"$s"
     if [ "$sn" = "$reconcile" ]; then res=$r; field=$f; fi
   done
@@ -198,7 +212,27 @@ if [ -n "$reconcile" ]; then
     (.mirror_only[] | "  \(.)"),
     "in Harvest but not in the mirror (a sync adds them): \(.harvest_only | length)",
     (.harvest_only[] | "  \(.)")' "$work/result.json"
-  [ "$(jq '.mirror_only | length' "$work/result.json")" = 0 ] || exit 1
+  [ "$(jq '.mirror_only | length' "$work/result.json")" != 0 ] || exit 0
+  [ "$remove" = 1 ] || exit 1
+  [ "$(jq '.harvest' "$work/result.json")" != 0 ] || die "$reconcile: Harvest returned no records at all; nothing was removed"
+  : > "$work/remove"
+  while read -r id one path; do
+    code=$(sl_http_get "$SL_API/$one" "$work/body")
+    sleep "$SL_PAUSE"
+    case $code in
+      404) echo "$path" >> "$work/remove" ;;
+      200) echo "kept $id: Harvest still has it; a sync brings it up to date" ;;
+      *) die "GET /$one returned HTTP $code; nothing was removed" ;;
+    esac
+  done < <(jq -r --slurpfile r "$work/result.json" --arg res "$res" "
+    select(.id as \$i | \$r[0].mirror_only | index(\$i))
+    | \"\(.id) \(if .project_id and (\$res | endswith(\"_assignments\")) then \"projects/\(.project_id)/\" else \"\" end)\(\$res)/\(.id) \" + ($(path_expr "$reconcile"))" "$work/mirror.ndjson")
+  n=$(($(wc -l < "$work/remove")))
+  if [ "$n" -gt 0 ]; then
+    axi delete "$reconcile" --stdin --message "chore($reconcile): remove $n record(s) deleted in Harvest" < "$work/remove" >/dev/null \
+      || die "$reconcile: the delete was refused; nothing was removed"
+  fi
+  echo "removed from the mirror: $n"
   exit 0
 fi
 
@@ -217,6 +251,11 @@ for s in $SHEETS; do
   IFS=: read -r sn res _ <<<"$s"
   [ -n "$(sheet_root "$sn")" ] || die "the mirror has no $sn sheet"
   fetch_list "$res" "$query" "$work/$res.ndjson"
+done
+for s in $WHOLE; do
+  IFS=: read -r sn res _ <<<"$s"
+  [ -n "$(sheet_root "$sn")" ] || die "the mirror has no $sn sheet"
+  fetch_list "$res" "" "$work/$res.ndjson"
 done
 for c in $CHILDREN; do
   [ -n "$(sheet_root "${c%%:*}")" ] || die "the mirror has no ${c%%:*} sheet"
@@ -244,7 +283,7 @@ for c in $CHILDREN; do
 done
 
 LOADS=
-for s in $SHEETS; do
+for s in $SHEETS $WHOLE; do
   IFS=: read -r sn res _ <<<"$s"
   LOADS="$LOADS $sn:$res"
   case $sn in

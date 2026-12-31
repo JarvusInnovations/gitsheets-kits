@@ -79,6 +79,14 @@ declares it consumes, every record at the pinned commit is claimed by exactly on
 each working sheet the mapping says claims it, or is listed as skipped with a reason. An
 unclaimed record, a record claimed twice, and a record both claimed and skipped are failures.
 
+**Bringing records in never loses work done here.** A mapped record that people can edit has
+two authors, the vendor and the workspace. So a newer mirror is brought in by comparing three
+versions of each record: as the last mirror commit maps, as the new one maps, and as the
+workspace holds it. A field only one side changed takes that side's value. A record both sides
+changed in the same place is reported and left alone. A record the vendor deleted is reported,
+and deleted only when a person says so. A record that did not come from the vendor is never
+touched.
+
 **A vendor's published schema is the mirror's schema.** Where the vendor publishes a schema for
 its records, the mirror's schemas are generated from it. Only where it publishes none are they
 written by hand, as thin contracts.

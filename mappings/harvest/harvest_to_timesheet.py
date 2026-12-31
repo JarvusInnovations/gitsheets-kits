@@ -62,7 +62,10 @@ writes them.
 Re-import: with --existing <timesheet-repo> (and --existing-ledger
 <ledger-repo>), every record whose origin is already in that repository keeps
 the id it has there, so a rename in Harvest changes the record's fields, never
-its id or path. New records get keys that do not collide with existing ones.
+its id or path. New records get keys that do not collide with any record there,
+imported or not. This script only maps: sync/run.py import (or reconcile) is
+what brings the records into a workspace without losing edits made there, and
+it passes --previous, the mirror commit last imported.
 
 The mapping is deterministic: the same mirror commit (and the same existing
 repositories) give byte-identical output. Records are read in sorted path
@@ -71,6 +74,7 @@ order and nothing depends on the clock, the host or the time zone.
 Usage: python3 -I harvest_to_timesheet.py <mirror-repo> <out-dir> [--branch <name>]
            [--negative-hours carry|refuse]
            [--existing <timesheet-repo>] [--existing-ledger <ledger-repo>]
+           [--previous <commit>] [--unsettled <file>]
 validate-mirror.sh needs gitsheets-axi (set SHEETS_AXI). Otherwise standard
 library only (Python 3.11+).
 """
@@ -130,6 +134,9 @@ ISSUES = collections.Counter()
 # The consumed mirror records the mapping leaves out, each with its reason
 # (skipped.jsonl): a sync module's claimed-exactly-once check reads them.
 SKIPPED = []
+# Changes a re-import may not make on its own, because the workspace changed the
+# same thing (conflicts.jsonl, written with --previous).
+CONFLICTS = []
 
 
 def skipped(kind, hid, reason):
@@ -205,10 +212,12 @@ class Existing:
 
     def __init__(self, repo, sheets):
         self.by_origin = {s: {} for s in sheets}
+        self.ids = {s: set() for s in sheets}   # every id in use, whoever made the record
         if not repo:
             return
         for s in sheets:
             for r in read_records(repo, s):
+                self.ids[s].add(r['id'])
                 if 'origin' in r:
                     self.by_origin[s][r['origin']] = r['id']
 
@@ -219,7 +228,7 @@ class Existing:
         repository the lowest id keeps the plain slug."""
         known = self.by_origin[sheet]
         keys = {}
-        taken = set(known.values())
+        taken = set(self.ids[sheet])
         for r in records:
             k = known.get(origin(kind, r['id']))
             if k:
@@ -465,7 +474,7 @@ def project_billing(r, currency):
 
 
 def starting_rates(projects, task_assignments, user_assignments, users, project_key, task_key, person_key,
-                   client_currency, run_date, existing_rates):
+                   client_currency, run_date, existing_rates, previous=None, unsettled=(), conflicts=None):
     """Harvest's current rates on active projects, copied as they stand into
     Rate records with no starts_on (since always, as Harvest would price
     unbilled time today): the project's hourly_rate
@@ -474,7 +483,13 @@ def starting_rates(projects, task_assignments, user_assignments, users, project_
     use_default_rates (People). Nothing is derived from stamps. With
     existing_rates (re-import), a vendor record whose latest existing rate
     has the same amount gets no new record, and a changed one gets a new
-    record starting on the export run's date."""
+    record starting on the export run's date.
+
+    previous ({origin: amount}, what Harvest was configured with at the last
+    import) tells a change in Harvest from one made in the workspace: a rate
+    Harvest did not change gets no new record, whatever the workspace holds,
+    and one changed on both sides goes to conflicts, not to the records. A
+    rate in unsettled is such a conflict still open."""
     latest = {}
     for r in existing_rates:
         base, _, day = r.get('origin', '').partition('@')
@@ -501,6 +516,14 @@ def starting_rates(projects, task_assignments, user_assignments, users, project_
         amount = cents(value, 'starting_rate_not_whole_cents')
         base = f'{SYSTEM}:{src}'
         rid, org, starts = f"harvest-p{p['id']}{tag}", base, None
+        both = base in unsettled
+        if previous is not None and base in previous and not both and \
+                not (base in latest and latest[base][1] == amount):
+            if previous[base] == amount:
+                ISSUES['starting_rate_unchanged_in_harvest_differs_here'] += 1
+                return
+            # Harvest's rate changed; so did ours, or it was removed.
+            both = base not in latest or latest[base][1] != previous[base]
         if base in latest:
             if latest[base][1] == amount:
                 ISSUES['starting_rate_unchanged_kept_existing'] += 1
@@ -511,8 +534,7 @@ def starting_rates(projects, task_assignments, user_assignments, users, project_
                 return
             rid, org, starts = f"{rid}-{run_date.replace('-', '')}", f'{base}@{run_date}', run_date
             ISSUES['starting_rate_changed_dated_by_export_run'] += 1
-        ISSUES[f'starting_rate_{scope}'] += 1
-        out.append(drop_none({
+        rec = drop_none({
             'id': rid,
             'amount': amount,
             'currency': cur,
@@ -522,7 +544,14 @@ def starting_rates(projects, task_assignments, user_assignments, users, project_
             'starts_on': starts,
             'notes': notes,
             'origin': org,
-        }))
+        })
+        if both:
+            ISSUES['starting_rate_changed_on_both_sides'] += 1
+            conflicts.append({'sheet': 'rates', 'ref': base, 'fields': ['amount'], 'record': rec,
+                              'reason': 'the rate changed here and in the source'})
+            return
+        ISSUES[f'starting_rate_{scope}'] += 1
+        out.append(rec)
 
     for p in sorted(projects, key=lambda p: p['id']):
         if p.get('bill_by') not in ('Project', 'Tasks', 'People'):
@@ -552,11 +581,26 @@ def starting_rates(projects, task_assignments, user_assignments, users, project_
     return out
 
 
-def build(mirror, negative_hours='carry', existing_repo=None, existing_ledger=None, validation=None):
+def configured_rates(mirror):
+    """{origin: amount} of the starting rates a mirror gives with nothing imported yet."""
+    kept = ISSUES.copy()
+    projects, tasks, users = (mirror.sheet(s) for s in ('projects', 'tasks', 'users'))
+    rates = starting_rates(projects, mirror.sheet('project-task-assignments'), mirror.sheet('project-user-assignments'),
+                           users, *({r['id']: str(r['id']) for r in rs} for rs in (projects, tasks, users)),
+                           {r['id']: r.get('currency') for r in mirror.sheet('clients')}, None, [])
+    ISSUES.clear()
+    ISSUES.update(kept)
+    return {r['origin']: r['amount'] for r in rates}
+
+
+def build(mirror, negative_hours='carry', existing_repo=None, existing_ledger=None, validation=None, previous=None,
+          unsettled=()):
     """Map a mirror in memory. Returns (sheets, pdfs, report): sheets is a list
-    of (sheet name, records). Nothing is written."""
+    of (sheet name, records). previous is the mirror at the last import, or
+    None. Nothing is written."""
     ISSUES.clear()
     SKIPPED.clear()
+    CONFLICTS.clear()
     issues = ISSUES
     ex = Existing(existing_repo, ('people', 'clients', 'projects', 'tasks', 'time-entries'))
     exl = Existing(existing_ledger, ('customers', 'invoices', 'payments'))
@@ -766,7 +810,8 @@ def build(mirror, negative_hours='carry', existing_repo=None, existing_ledger=No
     by_id = {e['id']: e for e in entries}
 
     rates = starting_rates(projects, task_assignments, user_assignments, users, project_key, task_key, person_key,
-                           client_currency, run_date, read_records(existing_repo, 'rates') if existing_repo else [])
+                           client_currency, run_date, read_records(existing_repo, 'rates') if existing_repo else [],
+                           configured_rates(previous) if previous else None, unsettled, CONFLICTS)
 
     # Cost rates come from Harvest's dated cost-rate history. Each entry also
     # carries the cost rate Harvest stamped on it when it was saved: count how
@@ -875,13 +920,16 @@ def build(mirror, negative_hours='carry', existing_repo=None, existing_ledger=No
     return sheets, pdfs, report
 
 
-def main(repo, out, branch=None, negative_hours='carry', existing_repo=None, existing_ledger=None):
+def main(repo, out, branch=None, negative_hours='carry', existing_repo=None, existing_ledger=None, previous=None,
+         unsettled=()):
     validation = validate_mirror(repo, branch)
     try:
         mirror = Mirror(repo, branch or 'HEAD')
+        before = Mirror(repo, previous) if previous else None
     except MirrorError as err:
         sys.exit(f'error: {err}')
-    sheets, pdfs, report = build(mirror, negative_hours, existing_repo, existing_ledger, validation)
+    sheets, pdfs, report = build(mirror, negative_hours, existing_repo, existing_ledger, validation, before,
+                                 unsettled)
     refused_negative = report['time_entries'].get('refused_negative_hours_ids') or []
     os.makedirs(out, exist_ok=True)
     for sheet, rows in sheets:
@@ -897,6 +945,10 @@ def main(repo, out, branch=None, negative_hours='carry', existing_repo=None, exi
     with open(os.path.join(out, 'skipped.jsonl'), 'w', encoding='utf-8') as fh:
         for s in sorted(SKIPPED, key=lambda s: (s['ref'], s['reason'])):
             fh.write(json.dumps(s, sort_keys=True) + '\n')
+    if previous:
+        with open(os.path.join(out, 'conflicts.jsonl'), 'w', encoding='utf-8') as fh:
+            for c in CONFLICTS:
+                fh.write(json.dumps(c, sort_keys=True, ensure_ascii=False) + '\n')
     summary = {k: report[k] for k in ('input', 'output', 'issues', 'rate_lookup')}
     summary['time_entries'] = {k: v for k, v in report['time_entries'].items() if k != 'refused_negative_hours_ids'}
     json.dump(summary, sys.stdout, indent=2, sort_keys=True)
@@ -915,5 +967,11 @@ if __name__ == '__main__':
                     help='carry negative hours as negative minutes (default), or refuse those entries and list their ids')
     ap.add_argument('--existing', help='a timesheet repository to re-import into')
     ap.add_argument('--existing-ledger', help='a ledger repository to re-import into')
+    ap.add_argument('--previous', help='the mirror commit last imported into --existing')
+    ap.add_argument('--unsettled', help='a file of rate origins, one per line, whose conflict is still open')
     a = ap.parse_args()
-    main(a.mirror, a.out, a.branch, a.negative_hours, a.existing, a.existing_ledger)
+    unsettled = ()
+    if a.unsettled:
+        with open(a.unsettled) as fh:
+            unsettled = set(fh.read().split())
+    main(a.mirror, a.out, a.branch, a.negative_hours, a.existing, a.existing_ledger, a.previous, unsettled)

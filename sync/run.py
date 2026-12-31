@@ -7,6 +7,10 @@
     python3 -I sync/run.py validate <module> <repo> --ref <commit-ish>
     python3 -I sync/run.py map <module> <repo> <out-dir> --ref <commit-ish> [--source <name>] [--existing <dir>]
     python3 -I sync/run.py reconcile <module> <workspace> --source <name> --mirror <commit-ish> [--branch <name>]
+                                 [--base <commit-ish>] [--dry-run] [--apply-deletions]
+                                 [--take-source <ref>]... [--keep-local <ref>]...
+    python3 -I sync/run.py import <module> <workspace> --source <name> --mirror-repo <repo> --mirror <commit-ish>
+                                 [the options of reconcile]
     python3 -I sync/run.py push <module> <workspace> --source <name> --changes <file>
                                  [--branch <name>] [--mirror-branch <name>] [--dry-run]
     python3 -I sync/run.py check <workspace> [--branch <name>]
@@ -29,9 +33,11 @@ import sys
 import tarfile
 import tempfile
 import io
+import tomllib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import synclib as sl  # noqa: E402
+import threeway  # noqa: E402
 from synclib import SyncError  # noqa: E402
 
 WORKING = 'data'
@@ -161,6 +167,231 @@ def read_jsonl(path):
         return [json.loads(line) for line in fh if line.strip()]
 
 
+def options(a):
+    return {'take': set(a.take_source), 'keep': set(a.keep_local), 'delete': a.apply_deletions}
+
+
+def run_map(m, repo, commit, out, source, existing, previous=None, unsettled=None):
+    with sl.temp_branch(repo, commit) as b:
+        run_step(m, 'map', [repo, out, '--branch', b, '--source', source, '--existing', existing]
+                 + (['--previous', previous] if previous else [])
+                 + (['--unsettled', unsettled] if unsettled else []))
+
+
+def lines_of(out, name):
+    f = os.path.join(out, name)
+    return read_jsonl(f) if os.path.exists(f) else []
+
+
+def bring_in(m, source, repo, tip, mrepo, mirror, base, before, opts, strict):
+    """Bring the records a mirror commit maps to onto a workspace commit, three
+    ways (threeway.py), on a temporary branch: the real run and the dry run are
+    the same work, and only the caller's last step differs. mrepo is the
+    repository holding the mirror, which may be the workspace's. Returns
+    (tree, skipped, state for the next run, rows, lines)."""
+    sl.require_axi()
+    wtree = sl.Tree(repo, tip)
+    produced = [p['sheet'] for p in m.produces]
+    for p in m.produces:
+        cfg = wtree.sheet_config(p['sheet'])
+        if cfg is None:
+            raise SyncError(f'the working branch has no sheet config for {p["sheet"]} (.gitsheets/{p["sheet"]}.toml)')
+        if p['contract'] not in cfg.get('implements', []):
+            if strict:
+                raise SyncError(f'the working branch: {p["sheet"]} does not implement {p["contract"]}')
+            say(f'note: {p["sheet"]} does not implement {p["contract"]}; its own config still validates every record')
+
+    resolver = sl.Resolver({source: m})
+    ours, foreign = {}, {}
+    for sheet in produced:
+        root = wtree.sheet_root(sheet)
+        lead = len(root) + 1 if root else 0
+        ours[sheet], foreign[sheet] = {}, set()
+        for path, rec in wtree.sheet_files(sheet):
+            if resolver.parse(rec.get('origin')) is None:
+                foreign[sheet].add(rec.get('id'))
+            else:
+                ours[sheet].setdefault(rec['origin'], []).append((path[lead:-len('.toml')], rec))
+    held = sum(len(c) for recs in ours.values() for c in recs.values())
+    if held and not base:
+        raise SyncError(f'the workspace holds {held} record(s) from {source}, but not which mirror commit they came '
+                        'from, so an edit made here cannot be told from a change in the source. Name that commit '
+                        'with --base; nothing was changed', 2)
+    if base and not sl.is_ancestor(mrepo, base, mirror):
+        raise SyncError(f'{source}: the last mirror commit {base[:12]} is not an ancestor of {mirror[:12]}: '
+                        'the mirror was rewritten; nothing was changed')
+
+    after = threeway.State()
+    with tempfile.TemporaryDirectory(prefix='sync-') as tmp:
+        with sl.temp_branch(mrepo, mirror) as mb:
+            run_step(m, 'validate', [mrepo, '--branch', mb])
+        existing = os.path.join(tmp, 'existing')
+        os.mkdir(existing)
+        export_tree(repo, tip, existing)
+        unsettled = None
+        refs = sorted(ref for (_s, ref), c in before.conflicts.items() if c['kind'] == 'mapping')
+        if refs:
+            unsettled = os.path.join(tmp, 'unsettled')
+            with open(unsettled, 'w') as fh:
+                fh.writelines(r + '\n' for r in refs)
+        new = os.path.join(tmp, 'new')
+        run_map(m, mrepo, mirror, new, source, existing, base, unsettled)
+        old = new
+        if base and base != mirror:
+            old = os.path.join(tmp, 'old')
+            run_map(m, mrepo, base, old, source, existing, base)
+        skipped = lines_of(new, 'skipped.jsonl')
+        for s in skipped:
+            if not isinstance(s.get('ref'), str) or not isinstance(s.get('reason'), str) or not s['reason']:
+                raise SyncError(f'{m.id} map: a skipped line needs ref and reason: {s}')
+        left_out = {resolver.parse(s['ref']): s['reason'] for s in skipped}
+        index = sl._Index(sl.Tree(mrepo, mirror), m)
+
+        def gone(ref):
+            r = resolver.parse(ref)
+            if r in left_out:
+                return f'the source\'s record is no longer mapped ({left_out[r]})'
+            return 'deleted in the source' if sl._resolve(index, r) else None
+
+        def mapped(folder, sheet):
+            f = os.path.join(folder, f'{sheet}.jsonl')
+            if not os.path.exists(f):
+                raise SyncError(f'{m.id} map wrote no {sheet}.jsonl')
+            out = {}
+            for r in read_jsonl(f):
+                if resolver.parse(r.get('origin')) is None:
+                    raise SyncError(f'{m.id} map: a {sheet} record has no origin naming {source}: {r.get("id")}')
+                if r['origin'] in out:
+                    raise SyncError(f'{m.id} map: two {sheet} records claim {r["origin"]}')
+                out[r['origin']] = r
+            return out
+
+        for c in lines_of(new, 'conflicts.jsonl'):
+            if c.get('sheet') not in produced or not c.get('ref') or not c.get('reason') or not c.get('record'):
+                raise SyncError(f'{m.id} map: a conflicts line needs sheet, ref, reason and record')
+        plans = {}
+        for p in m.produces:
+            sheet = p['sheet']
+            theirs = mapped(new, sheet)
+            plans[sheet] = threeway.plan_sheet(
+                sheet, mapped(old, sheet) if base else {}, theirs, ours[sheet], foreign[sheet], gone, before, after,
+                units=p.get('together', ()), first=not base,
+                module_conflicts=[c for c in lines_of(new, 'conflicts.jsonl') if c['sheet'] == sheet], **opts)
+
+        known = {ref for recs in ours.values() for ref in recs} | {ref for _s, ref in before.conflicts} | \
+            {s['ref'] for p in plans.values() for s in p.skipped} | \
+            {ref for p in plans.values() for _c, ref, _d in p.lines}
+        for ref in sorted((opts['take'] | opts['keep']) - known):
+            raise SyncError(f'{ref} names no record of this import', 2)
+
+        with sl.temp_branch(repo, tip) as stage:
+            for sheet, plan in plans.items():
+                write_sheet(repo, stage, sheet, plan, source)
+            # Records that refer to others are produced last, so they go first.
+            for sheet in reversed(produced):
+                sl.delete(repo, stage, sheet, plans[sheet].remove, f'chore({sheet}): deletions from {source}')
+            tree = sl.rev(repo, f'refs/heads/{stage}', 'tree')
+
+    # Whatever the plan said, the result holds no more than one record per
+    # source record, except the copies already reported as a conflict.
+    result = sl.Tree(repo, tree)
+    for sheet in produced:
+        seen = {}
+        for path, rec in result.sheet_files(sheet):
+            if resolver.parse(rec.get('origin')) is not None:
+                seen.setdefault(rec['origin'], []).append(path)
+        for ref, paths in seen.items():
+            if len(paths) > 1 and len(ours[sheet].get(ref, [])) < 2:
+                raise SyncError(f'{sheet}: {ref} would be in the workspace twice ({", ".join(paths)}); nothing was changed')
+    rows = [(sheet, plans[sheet].counts, len(foreign[sheet])) for sheet in produced]
+    lines = [(cat, sheet, ref, detail) for sheet in produced for cat, ref, detail in plans[sheet].lines]
+    extra = {}
+    for plan in plans.values():
+        for s in plan.skipped:
+            extra[s['ref']] = s
+    return tree, skipped + list(extra.values()), after, rows, lines
+
+
+def write_sheet(repo, stage, sheet, plan, source):
+    """Upsert a sheet's records, then take the old file away from each one whose
+    path changed, carrying its attachments along."""
+    if not plan.write:
+        return
+    ref = f'refs/heads/{stage}'
+    start = sl.rev(repo, ref)
+    sl.upsert(repo, stage, sheet, plan.write, f'chore({sheet}): records from {source}')
+    if not plan.old_paths:
+        return
+    tree = sl.Tree(repo, ref)
+    root = tree.sheet_root(sheet)
+    lead = root + '/' if root else ''
+    changed = sl.git(repo, 'diff-tree', '-r', '--no-commit-id', '--name-only', '--diff-filter=AM', '-z', start, ref)
+    paths = {p for p in changed.decode().split('\0') if p.startswith(lead) and p.endswith('.toml')}
+    paths |= {f'{lead}{p}.toml' for olds in plan.old_paths.values() for p in olds}
+    paths = sorted(p for p in paths if tree.has(p))
+    now, by_id = {}, {}
+    for path, text in zip(paths, tree.read(paths)):
+        rec = tomllib.loads(text)
+        name = path[len(lead):-len('.toml')]
+        now[rec.get('id'), threeway.digest(rec)] = name
+        if name not in plan.old_paths.get(rec.get('id'), ()):
+            by_id[rec.get('id')] = name
+    stale, files = [], {}
+    for rec in plan.write:
+        olds = plan.old_paths.get(rec['id'])
+        if not olds:
+            continue
+        # By content; if gitsheets wrote a value in another form, the one new path
+        # holding the id, or else the only path there was.
+        new = now.get((rec['id'], threeway.digest(rec))) or by_id.get(rec['id']) or (olds[0] if len(olds) == 1 else None)
+        if new is None:
+            raise SyncError(f'{sheet}: cannot find {rec["id"]} where it was just written; nothing was changed')
+        for old in olds:
+            if old == new:
+                continue
+            stale.append(old)
+            for p, sha in tree.blobs.items():
+                if p.startswith(f'{lead}{old}/') and not p.endswith('.toml'):
+                    files.setdefault(f'{lead}{new}/' + p[len(f'{lead}{old}/'):], sha)
+        if new not in olds:
+            plan.note('moved', rec['origin'], f'{olds[0]} -> {new}')
+    files = {p: sha for p, sha in files.items() if not tree.has(p)}
+    if files:
+        tip = sl.rev(repo, ref)
+        sl.move_branch(repo, stage, sl.commit_tree(repo, sl.write_tree(repo, tip, files), [tip], 'attachments\n'), tip)
+    sl.delete(repo, stage, sheet, stale, f'chore({sheet}): old paths of records that moved')
+
+
+NEEDS_A_PERSON = ('conflicts', 'deletions waiting')
+
+
+def print_report(rows, lines, everything):
+    for cat, sheet, ref, detail in lines:
+        if everything or cat in NEEDS_A_PERSON:
+            say(f'  {cat}: {sheet} {ref}' + (f': {detail}' if detail else ''))
+    for sheet, counts, foreign in rows:
+        say(f'{sheet}: ' + ', '.join(f'{counts[c]} {c}' for c in threeway.CATEGORIES)
+            + f', {foreign} not from this source')
+    total = {c: sum(counts[c] for _s, counts, _f in rows) for c in threeway.CATEGORIES}
+    say('total: ' + ', '.join(f'{total[c]} {c}' for c in threeway.CATEGORIES)
+        + f', {sum(f for _s, _c, f in rows)} not from this source')
+    if total['conflicts']:
+        say('conflicts are left as they are here, and reported by every run until settled: edit the record to agree, '
+            'or run again with --keep-local <reference> or --take-source <reference>')
+    if total['deletions waiting']:
+        say('nothing was deleted for a deletion that is waiting: run again with --apply-deletions to delete them')
+
+
+def pinned(src, field, m, source, a):
+    """The mirror commit a source or import file names, or --base without one."""
+    if src is not None and src.get('module') != m.id:
+        raise SyncError(f'source {source} is fed by module {src.get("module")}, not {m.id}', 2)
+    if src is not None and a.base:
+        raise SyncError(f'{source}: the workspace records its last mirror commit, {src.get(field)}; '
+                        '--base is only for a workspace that does not', 2)
+    return src.get(field) if src else None
+
+
 def cmd_reconcile(a):
     m = sl.load_manifest(a.module)
     repo = repo_dir(a.workspace)
@@ -168,68 +399,93 @@ def cmd_reconcile(a):
     tip = working_tip(repo, a.branch)
     wtree = sl.Tree(repo, tip)
     src = sl.read_source(wtree, a.source)
-    if src is not None and src.get('module') != m.id:
-        raise SyncError(f'source {a.source} is fed by module {src.get("module")}, not {m.id}', 2)
-    pin = src.get('reconciled') if src else None
-    if pin == mirror:
+    imp = None if src else sl.read_import(wtree, a.source)
+    pin = pinned(src, 'reconciled', m, a.source, a) if src else pinned(imp, 'imported', m, a.source, a)
+    opts = options(a)
+    if src and pin == mirror and not any(opts.values()):
         say(f'{a.source}: already reconciled to {mirror}; nothing to do')
         return 0
-    if pin and not (sl.rev(repo, pin) and sl.is_ancestor(repo, pin, mirror)):
-        raise SyncError(f'{a.source}: the pinned commit {pin[:12]} is not an ancestor of {mirror[:12]}: '
-                        'the mirror was rewritten; nothing was changed')
+    if pin and not sl.rev(repo, pin):
+        raise SyncError(f'{a.source}: the last mirror commit {pin[:12]} is not in this repository; nothing was changed')
+    last = pin or (resolve(repo, a.base, 'mirror') if a.base else None)
     base = sl.git(repo, 'merge-base', tip, mirror, check=False).decode().strip() or None
     changed = sl.git(repo, 'diff', '--name-only', base, mirror).decode().split() if base else \
         list(sl.Tree(repo, mirror).blobs)
     say(f'{a.source}: reconciling {mirror}',
         f'last reconciled mirror commit (merge base): {base or "none"}',
         f'mirror files changed since: {len(changed)}')
-
-    for p in m.produces:
-        cfg = wtree.sheet_config(p['sheet'])
-        if cfg is None:
-            raise SyncError(f'{a.branch} has no sheet config for {p["sheet"]} (.gitsheets/{p["sheet"]}.toml)')
-        if p['contract'] not in cfg.get('implements', []):
-            raise SyncError(f'{a.branch}: {p["sheet"]} does not implement {p["contract"]}')
-
-    with tempfile.TemporaryDirectory(prefix='sync-') as tmp:
-        with sl.temp_branch(repo, mirror) as mb:
-            run_step(m, 'validate', [repo, '--branch', mb])
-            existing = os.path.join(tmp, 'existing')
-            os.mkdir(existing)
-            export_tree(repo, tip, existing)
-            out = os.path.join(tmp, 'out')
-            run_step(m, 'map', [repo, out, '--branch', mb, '--source', a.source, '--existing', existing])
-        skipped = read_jsonl(os.path.join(out, 'skipped.jsonl')) if os.path.exists(os.path.join(out, 'skipped.jsonl')) else []
-        for s in skipped:
-            if not isinstance(s.get('ref'), str) or not isinstance(s.get('reason'), str) or not s['reason']:
-                raise SyncError(f'{m.id} map: a skipped line needs ref and reason: {s}')
-        with sl.temp_branch(repo, tip) as stage:
-            for p in m.produces:
-                f = os.path.join(out, f'{p["sheet"]}.jsonl')
-                if not os.path.exists(f):
-                    raise SyncError(f'{m.id} map wrote no {p["sheet"]}.jsonl')
-                records = read_jsonl(f)
-                sl.upsert(repo, stage, p['sheet'], records, f'chore({p["sheet"]}): reconcile from {a.source}')
-                say(f'{p["sheet"]}: {len(records)} records mapped')
-            staged = sl.rev(repo, f'refs/heads/{stage}')
-        source_file = sl.render_source(a.source, m.id, mirror, skipped)
-        tree = sl.write_tree(repo, staged, {sl.source_path(a.source): source_file})
+    tree, skipped, state, rows, lines = bring_in(m, a.source, repo, tip, repo, mirror, last,
+                                                 threeway.State.read(src or imp), opts, strict=True)
+    print_report(rows, lines, a.dry_run)
+    files = {sl.source_path(a.source): sl.render_source(a.source, m.id, mirror, skipped, state)}
+    if imp:
+        files[sl.import_path(a.source)] = None
+    tree = sl.fresh_rollups(repo, tip, sl.write_tree(repo, tree, files))
 
     result = sl.Tree(repo, tree)
     refs, errs = sl.check_references(repo, result)
-    rows, cerrs = sl.check_claims(repo, result)
-    print_checks(refs, errs, rows, cerrs)
+    crows, cerrs = sl.check_claims(repo, result)
+    print_checks(refs, errs, crows, cerrs)
     if errs or cerrs:
         raise SyncError(f'{a.source}: the reconcile was refused; {a.branch} is unchanged')
+    if a.dry_run:
+        say(f'dry run: nothing was written; {a.branch} is unchanged')
+        return 0
+    if tree == sl.rev(repo, tip, 'tree'):
+        say(f'{a.source}: nothing changed')
+        return 0
     body = (f'{m.id} mirror commit {mirror}.\n'
             f'{len(changed)} mirror file(s) changed since {base or "the start"}; '
             f'{len(skipped)} record(s) skipped.')
     commit = sl.reconcile_commit(repo, a.branch, tip, tree, {a.source: mirror},
                                  f'chore(sync): reconcile {a.source} to {mirror[:12]}', body)
     say(f'reconciled: {a.branch} at {commit}')
-    if sl.git(repo, 'symbolic-ref', '-q', 'HEAD', check=False).decode().strip() == f'refs/heads/{a.branch}':
-        say(f'note: {a.branch} is checked out; its files on disk were not touched')
+    note_checkout(repo, a.branch)
     return 0
+
+
+def cmd_import(a):
+    m = sl.load_manifest(a.module)
+    repo, mrepo = repo_dir(a.workspace), repo_dir(a.mirror_repo)
+    mirror = resolve(mrepo, a.mirror, 'mirror')
+    tip = working_tip(repo, a.branch)
+    wtree = sl.Tree(repo, tip)
+    if sl.read_source(wtree, a.source) is not None:
+        raise SyncError(f'{a.branch} reconciles {a.source} from a mirror in its own repository: use reconcile', 2)
+    imp = sl.read_import(wtree, a.source)
+    pin = pinned(imp, 'imported', m, a.source, a)
+    if pin and not sl.rev(mrepo, pin):
+        raise SyncError(f'{a.source}: the last mirror commit {pin[:12]} is not in {a.mirror_repo}; nothing was changed')
+    last = pin or (resolve(mrepo, a.base, 'mirror') if a.base else None)
+    say(f'{a.source}: importing {mirror}', f'last imported mirror commit: {last or "none"}')
+    with tempfile.TemporaryDirectory(prefix='sync-') as tmp:
+        # The mirror's repository is only ever read: the temporary branches
+        # the module reads by are made in a clone that shares its objects.
+        clone = os.path.join(tmp, 'mirror')
+        r = subprocess.run(['git', 'clone', '-q', '--shared', '--no-checkout', mrepo, clone], capture_output=True, text=True)
+        if r.returncode != 0:
+            raise SyncError(f'cannot read the mirror: {r.stderr.strip()}')
+        tree, _skipped, state, rows, lines = bring_in(m, a.source, repo, tip, clone, mirror, last,
+                                                      threeway.State.read(imp), options(a), strict=False)
+    print_report(rows, lines, a.dry_run)
+    if a.dry_run:
+        say(f'dry run: nothing was written; {a.branch} is unchanged')
+        return 0
+    tree = sl.write_tree(repo, tree, {sl.import_path(a.source): sl.render_import(a.source, m.id, mirror, state)})
+    if tree == sl.rev(repo, tip, 'tree'):
+        say(f'{a.source}: nothing changed')
+        return 0
+    commit = sl.commit_tree(repo, tree, [tip], f'chore(sync): import {a.source} from {mirror[:12]}\n\n'
+                                               f'{m.id} mirror commit {mirror}.\n')
+    sl.move_branch(repo, a.branch, commit, tip)
+    say(f'imported: {a.branch} at {commit}')
+    note_checkout(repo, a.branch)
+    return 0
+
+
+def note_checkout(repo, branch):
+    if sl.git(repo, 'symbolic-ref', '-q', 'HEAD', check=False).decode().strip() == f'refs/heads/{branch}':
+        say(f'note: {branch} is checked out; its files on disk were not touched')
 
 
 def print_checks(refs, errs, rows, cerrs):
@@ -331,6 +587,14 @@ def cmd_push(a):
     return 0
 
 
+def three_way(p):
+    p.add_argument('--base', help='the mirror commit the workspace was last brought up to, when it does not record one')
+    p.add_argument('--dry-run', action='store_true')
+    p.add_argument('--apply-deletions', action='store_true')
+    p.add_argument('--take-source', action='append', default=[], metavar='REF')
+    p.add_argument('--keep-local', action='append', default=[], metavar='REF')
+
+
 def main(argv):
     ap = argparse.ArgumentParser(prog='sync/run.py', description=__doc__.split('\n\n')[0])
     sub = ap.add_subparsers(dest='command', required=True)
@@ -376,7 +640,18 @@ def main(argv):
     p.add_argument('--source', required=True)
     p.add_argument('--mirror', required=True)
     p.add_argument('--branch', default=WORKING)
+    three_way(p)
     p.set_defaults(fn=cmd_reconcile)
+
+    p = sub.add_parser('import')
+    p.add_argument('module')
+    p.add_argument('workspace')
+    p.add_argument('--source', required=True)
+    p.add_argument('--mirror-repo', required=True)
+    p.add_argument('--mirror', required=True)
+    p.add_argument('--branch', default=WORKING)
+    three_way(p)
+    p.set_defaults(fn=cmd_import)
 
     p = sub.add_parser('push')
     p.add_argument('module')

@@ -21,7 +21,7 @@ Its references keep the spelling its `origin` values have always had, `harvest:<
 
 ### Two layouts
 
-- **The mirror in a repository of its own** (as a live workspace has it today): `sync.sh <mirror-repo> --branch <name>` keeps it up to date, `harvest_to_timesheet.py` maps it, and `load.sh` loads the records into separate timesheet and ledger repositories. Nothing about this changes.
+- **The mirror in a repository of its own** (as a live workspace has it today): `sync.sh <mirror-repo> --branch <name>` keeps it up to date, and `python3 -I sync/run.py import` brings it into a workspace holding both kits' sheets, the first time and every time after (below, *Importing again*). For a one-time look, `harvest_to_timesheet.py` maps it and `load.sh` loads the records into new, separate timesheet and ledger repositories.
 - **The mirror in the workspace**: a mirror line, conventionally on the branch `mirror/harvest` of the workspace's own repository, reconciled onto a working branch (conventionally `data`) that holds both the timesheet's and the ledger's sheets. Start a new one with `python3 -I sync/run.py init-mirror harvest <workspace>`, which commits the sheet configs in `tests/fixture/.gitsheets/` as the mirror's first commit.
 
 ### Moving to a mirror in the workspace
@@ -30,8 +30,8 @@ To move a workspace whose mirror is a repository of its own (not run here on any
 
 1. **Bring the mirror's history into the workspace's repository.** In the workspace: `git fetch <mirror-repo> <mirror-branch>:mirror/harvest`. The history comes with it, `export-runs` included, so the next sync continues from the same watermark.
 2. **Have one working branch with both kits' sheets.** The working branch needs the sheet configs of every sheet the module produces: the timesheet's `people`, `clients`, `projects`, `tasks`, `rates` and `time-entries`, and the ledger's `customers`, `invoices` and `payments`, with their contracts. A workspace whose timesheet and ledger are separate repositories brings them onto one branch first.
-3. **Reconcile:** `python3 -I sync/run.py reconcile harvest <workspace> --source harvest --mirror mirror/harvest`. Every record whose `origin` is already on the branch keeps its id, so nothing is renamed or duplicated. The reconcile commit takes the mirror commit as its second parent and writes `.gitsheets/sources/harvest.toml`, pinning it.
-4. **Check:** `python3 -I sync/run.py check <workspace>`. Lineage, references and claims must all pass. A reference to a record the mirror no longer has (Harvest's lists never report deletions, so this is rare) is named here and fixed by hand.
+3. **Reconcile:** `python3 -I sync/run.py reconcile harvest <workspace> --source harvest --mirror mirror/harvest`. Every record whose `origin` is already on the branch keeps its id, so nothing is renamed or duplicated. If the workspace was filled by an older import that left no `.sync/imports/harvest.toml`, add `--base <mirror commit>`, the commit it was imported from. The reconcile commit takes the mirror commit as its second parent and writes `.gitsheets/sources/harvest.toml`, pinning it.
+4. **Check:** `python3 -I sync/run.py check <workspace>`. Lineage, references and claims must all pass. A record Harvest deleted is named by the reconcile, which `--apply-deletions` lets through.
 5. **From then on,** mirror to the workspace and reconcile: `python3 -I sync/run.py mirror harvest <workspace> --branch mirror/harvest`, then step 3 again. The old mirror repository can be archived.
 
 ## Mirror, validate, map
@@ -85,15 +85,16 @@ The contracts are authored in `tools/build-harvest-contracts.py` and rendered by
 
 ```console
 $ mappings/harvest/sync.sh <mirror-repo> --branch <name> [--since <time>] [--margin <seconds>] [--dry-run]
-$ mappings/harvest/sync.sh <mirror-repo> --branch <name> --reconcile <sheet> [--from <date> --to <date>]
+$ mappings/harvest/sync.sh <mirror-repo> --branch <name> --reconcile <sheet> [--from <date> --to <date>] [--remove]
 ```
 
 - **GET requests only.** It lists `/v2/users`, `/v2/clients`, `/v2/projects`, `/v2/tasks`, `/v2/time_entries`, `/v2/invoices`, `/v2/expenses` and `/v2/estimates` with `updated_since`, follows `links.next` through every page (it refuses a link to another host), pauses `HARVEST_PAUSE` seconds (default 0.3) after each request, and checks it got the `total_entries` the first page announced. Any status but 200 stops the run, naming the resource and status. Every list is fetched before anything is written, so a failed run writes nothing.
+- **Assignments** are what rates by task and by person come from: `/v2/task_assignments` and `/v2/user_assignments`, listed whole on every run with no `updated_since`, so a mirror whose earlier runs did not ask for them catches up.
 - **Payments and cost rates** are lists under a parent, so they are fetched per parent, with no `updated_since`: `/v2/invoices/{id}/payments` for every invoice the run fetched, and `/v2/users/{id}/cost_rates` for every user the mirror holds or the run fetched. Recording a payment changes its invoice's `due_amount`, so the invoice comes back in the same run. A cost-rate change may not touch its user, so every user's cost rates are asked for on every run. Each record gets its parent's id (`invoice_id`, `user_id`), and cost rates their user's slug. The company record is not synced: a full export writes it.
 - **Watermark.** The mirror's `export-runs` sheet holds one record per run: `run_id`, `started_at`, `finished_at`, `mode` (`full` or `since`), `updated_since` when one was used, and `fetched` and `api_total_entries` per API resource and `changed` per sheet. The next run asks for records updated since the latest run's `started_at`, less a safety margin (`--margin`, default 300 seconds), so a record that changed while a run was fetching is fetched again. `--since` overrides it. With no run record and no `--since`, the first run fetches everything.
 - **Same shape as the mirror.** Records are reshaped as the mirror stores them: nested objects flattened to `parent_child` keys, arrays kept as arrays of flattened objects, nulls dropped. Users keep the slug the mirror gave them; a new user gets first-last, with `-<id>` when that is taken; time entries carry `user_slug`.
 - **Loading.** Each sheet is one `gitsheets-axi upsert --branch <name>` by vendor id: one commit, or none when nothing changed. A record whose path moved (an edited `spent_date`) has its old file removed in a second commit for that sheet. Then `validate-mirror.sh` checks the branch; if it no longer validates, the run exits 1 and writes no run record, so the next run fetches the same window again. Otherwise the run record is committed. A run that changed nothing commits only its run record, which is the watermark.
-- **Deletions are never guessed.** Harvest's list endpoints do not report deleted records, so a sync never deletes. `--reconcile` does not cover payments or cost rates. `--reconcile <sheet>` lists every id Harvest returns for the sheet, in a window for the dated sheets (time entries and expenses by `spent_date`, invoices and estimates by `issue_date`, with `--from` and `--to`), and reports the mirror's records in the same window that Harvest no longer returns. It writes nothing and exits 1 when it finds any.
+- **Deletions are never guessed.** Harvest's list endpoints do not report deleted records, so a sync never deletes. `--reconcile` does not cover payments or cost rates. `--reconcile <sheet>` lists every id Harvest returns for the sheet, in a window for the dated sheets (time entries and expenses by `spent_date`, invoices and estimates by `issue_date`, with `--from` and `--to`), and reports the mirror's records in the same window that Harvest no longer returns. It writes nothing and exits 1 when it finds any. With `--remove` it asks Harvest for each of them by id and takes out of the mirror the ones Harvest answers 404 for, in one commit. One that still exists (its date moved out of the window) is kept and named, and an empty answer from Harvest removes nothing. Run a sync first.
 - **`--dry-run`** fetches (GET only) and prints per sheet how many records were fetched and how many an upsert would change or move. It writes nothing.
 - **Testing without the network** (the shared library's stub mode). `HARVEST_SYNC_STUB=<dir>` answers each request from `<dir>/<resource>/page-<n>.json` (for a child list, `<dir>/invoices/<id>/payments/` or `<dir>/users/<id>/cost_rates/`), or with the status in `page-<n>.status`. `tests/test_harvest_sync.sh` builds those pages from the fixture and proves pagination, flattening, idempotence, the watermark, the child lists, an in-place update, a move, dry run, failure on a bad status and reconcile.
 
@@ -102,10 +103,10 @@ The mirror needs an `export-runs` sheet config; `tests/fixture/.gitsheets/export
 ## The mapping scripts
 
 - `harvest_to_timesheet.py` validates a mirror with `validate-mirror.sh`, then reads it at one branch (default `HEAD`) from git objects, never the working tree, and writes one JSON Lines file per sheet (people, clients, projects, tasks, time entries, customers, invoices, payments), plus `report.json` with counts and `skipped.jsonl`, one line for each consumed mirror record it left out, with the reason. A mirror that does not validate is refused: it exits non-zero and writes nothing. Its `build()` does the mapping in memory and returns the records and report, for checks that must not write records anywhere.
-- `load.sh` writes those records through gitsheets into a timesheet repository (`<out-dir>/repo`) and a ledger repository (`<out-dir>/ledger`). Every record is checked against the contracts and the references, and the totals are computed.
+- `load.sh` writes those records through gitsheets into a new timesheet repository (`<out-dir>/repo`) and a new ledger repository (`<out-dir>/ledger`). It refuses to load over either when it exists. Every record is checked against the contracts and the references, and the totals are computed.
 - `compare.sh` checks the result against the mirror: entries skipped by reason, and entries and minutes year by year, with the drift that rounding to whole minutes caused.
 - `backtest_invoices.py` compares every mapped invoice with Harvest's own (`--mirror`), and drafts each invoice from the imported time at each entry's billed rate (`--all`, or `--month`) to count how many come out the same. Billed time is never priced from Rate records. With `--mirror` it also reconciles payments: for every Harvest invoice, the mapped payments against what Harvest says was paid (amount less `due_amount`), to the cent, and Harvest's state against the settlement the ledger works out. It prints counts only.
-- `tests/test_reimport.sh` runs all of it on a small invented mirror, including a refused mirror and a re-import after a rename.
+- `tests/test_reimport.sh` runs all of it on a small invented mirror, including a refused mirror and a re-import after a rename. `tests/test_import.sh` runs an import against work done in the workspace: moved, deleted, edited and app-made entries.
 
 ```console
 python3 -I mappings/harvest/harvest_to_timesheet.py <mirror-repo> <out-dir> [--branch <name>] [--negative-hours carry|refuse]
@@ -114,19 +115,31 @@ mappings/harvest/compare.sh <out-dir>
 python3 -I mappings/harvest/backtest_invoices.py <out-dir>/repo <out-dir>/ledger --mirror <mirror-repo> [--branch <name>] --all
 ```
 
-`harvest_to_timesheet.py` and `compare.sh` use `gitsheets-axi` (set `SHEETS_AXI` to override) and `load.sh` uses `gitsheets` (set `SHEETS_CLI`). Reference checking needs gitsheets 2.17 or later, and the tests need a release newer than 2.11: `SHEETS_CLI="npx -y -p gitsheets@latest gitsheets" SHEETS_AXI="npx -y -p gitsheets-axi@latest gitsheets-axi"`.
+`harvest_to_timesheet.py` and `compare.sh` use `gitsheets-axi` (set `SHEETS_AXI` to override) and `load.sh` uses `gitsheets` (set `SHEETS_CLI`). Reference checking needs gitsheets 2.17 or later, and the kit needs gitsheets and gitsheets-axi 2.21 or later (`import` uses only `gitsheets-axi`): `SHEETS_CLI="npx -y -p gitsheets@latest gitsheets" SHEETS_AXI="npx -y -p gitsheets-axi@latest gitsheets-axi"`.
 
 **Deterministic.** The mapping reads records in sorted path order and depends on nothing but its inputs, so the same mirror commit gives byte-identical output.
 
-**Re-import keeps ids.** To import a newer mirror into repositories you already have, pass them in:
+## Importing again
 
 ```console
-$ python3 -I mappings/harvest/harvest_to_timesheet.py <mirror-repo> <out-dir> --branch <name> \
-    --existing <out-dir>/repo --existing-ledger <out-dir>/ledger
-$ mappings/harvest/load.sh <out-dir>
+$ python3 -I sync/run.py import harvest <workspace> --source harvest \
+    --mirror-repo <mirror-repo> --mirror <branch> [--base <commit>] --dry-run
 ```
 
-Every record whose `origin` is already in the repository keeps the id it has there. So a project, client or task renamed in Harvest changes its `name`, never its id or its file, and nothing is duplicated. New records get keys that do not collide with existing ones. `load.sh` loads into repositories that exist instead of making new ones. Records deleted in Harvest are not deleted.
+Run it with `--dry-run`, read the report, then run it without. The rule is in [specs/sync-modules.md](../../specs/sync-modules.md), *Bringing records in*. In short:
+
+- **Ids are kept.** A record whose `origin` is already in the workspace keeps its id, so a project, client or task renamed in Harvest changes its `name`, never its id or its file. New records get ids that no record there has, imported or not.
+- **An entry whose date changed is moved**, not added again.
+- **Edits made in the workspace stay.** Harvest's changes to other fields of the same record come in. Where both changed the same field, or one changed an entry's minutes and the other its billing, the record is left alone and reported, by every run until it is settled.
+- **Entries deleted in Harvest are listed**, and deleted with `--apply-deletions` unless they were edited here. They must leave the mirror first (`sync.sh --reconcile <sheet> --remove`).
+- **Entries made in the workspace are never touched.**
+- **The same import twice changes nothing.**
+
+The workspace remembers the mirror commit in `.sync/imports/harvest.toml`. One filled by an older import has no such file: give `--base`, the mirror commit it was filled from, once. A dry run with the right base reports `0 conflicts`, and as `local edits kept` only what people really edited. If it reports many, the base is wrong.
+
+Import moves the working branch and leaves files on disk alone. If the branch is checked out and had no changes of its own, `git read-tree -m -u <old commit> HEAD` brings the files up to date, removing those that moved. (`git checkout HEAD -- .` leaves the old files behind.)
+
+Invoice PDFs are not attached by an import ([#11](https://github.com/JarvusInnovations/gitsheets-kits/issues/11)); attachments already in the workspace stay with their records.
 
 ## The mirror it reads
 
@@ -143,7 +156,7 @@ invoice-payments/<invoice_id>/<id>.toml
 user-cost-rates/<user_slug>/<id>.toml
 company/<account_id>.toml          (read for the account's currency)
 expenses/<YYYY>/<MM>/<id>.toml, estimates/<YYYY>/<id>.toml   (validated, not mapped yet)
-project-task-assignments/<project_id>/<id>.toml, project-user-assignments/<project_id>/<id>.toml   (today's rates; written by a full export, not by sync.sh)
+project-task-assignments/<project_id>/<id>.toml, project-user-assignments/<project_id>/<id>.toml   (today's rates; written by a full export and refreshed whole by every sync)
 roles/   (not read)
 export-runs/<run_id>.toml   (one per export or sync run: the watermark sync.sh reads; the mapping dates a rate changed on re-import by the latest)
 ```
@@ -267,7 +280,7 @@ The rates Harvest is configured with today are copied, as they stand, into Rate 
 - **Active projects only.** An archived project gets none (`starting_rates_skipped_archived_project`). Every assignment of an active project is read, active or not.
 - **No `starts_on`: since always.** That is how Harvest works: it would price the same unbilled time at its current rate today. A rate the organisation adds itself later carries its own `starts_on` and takes over from that date, by the lookup rule.
 - `currency` is the project's client's; `origin` names the project or assignment.
-- **Re-import** with `--existing` adds a record only for a rate that changed since the latest existing one for the same vendor record (`starting_rate_unchanged_kept_existing`). The changed rate starts on the date of the mirror's latest export run (`export-runs`), never the clock, and its `id` and `origin` end in that date.
+- **Re-import** adds a record only for a rate Harvest changed since the last import. A rate changed only in the workspace is left as it is (`starting_rate_unchanged_in_harvest_differs_here`), and one changed on both sides is a conflict (`starting_rate_changed_on_both_sides`). The changed rate starts on the date of the mirror's latest export run (`export-runs`), never the clock, and its `id` and `origin` end in that date.
 
 ## Project billing
 

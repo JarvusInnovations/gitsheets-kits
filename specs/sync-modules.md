@@ -54,7 +54,7 @@ refused with exit 2.
 | `mirror.schemas.contracts` | yes | The folder holding the mirror's contracts, relative to the module. |
 | `mirror.schemas.generate` | `generated` only | The command that generates them from the vendor's schema. |
 | `mirror.sheets` | yes | One entry per mirror sheet: `name`, `contract`, `resource` (the vendor's resource path, with `{field}` for each parent id, such as `invoices/{invoice_id}/payments`), and `key` (the field holding the vendor's id, default `id`). |
-| `map.produces` | yes | The kit sheets the mapping writes, in load order, each with the `contract` that sheet implements. |
+| `map.produces` | yes | The kit sheets the mapping writes, in load order, each with the `contract` that sheet implements and, optionally, `together`: lists of top-level fields that mean something only together (below, *Bringing records in*). |
 | `map.consumes` | yes | The mirror sheets the mapping consumes, each with `claimed_by`: the working sheets whose records claim its records (below, *Claimed exactly once*). |
 
 ## Calling convention
@@ -66,7 +66,7 @@ them. Every command prints counts and messages, never credentials.
 | --- | --- | --- | --- |
 | mirror | `<mirror> <repo> --branch <branch> [options]` | Only that branch of that repository. | 0 brought up to date (also when nothing changed); 1 failed, and no run record was written, so the next run covers the same window; 2 usage. |
 | validate | `<validate> <repo> --branch <branch>` | Nothing. | 0 every record conforms; 1 some do not; 2 usage or tool error. |
-| map | `<map> <repo> <out-dir> --branch <ref> [--source <name>] [--existing <dir>]` | Only `<out-dir>`. | 0 mapped; 1 refused (for example, the mirror does not validate), and nothing written; 2 usage. |
+| map | `<map> <repo> <out-dir> --branch <ref> [--source <name>] [--existing <dir>] [--previous <commit>] [--unsettled <file>]` | Only `<out-dir>`. | 0 mapped; 1 refused (for example, the mirror does not validate), and nothing written; 2 usage. |
 | push | `<push> <workspace> --changes <file> --receipt <file> [--dry-run]` | The vendor, and the receipt. | 0 every change written; 1 failed, with the receipt listing what was written before the failure; 2 usage. |
 
 **Map output.** `<out-dir>/<sheet>.jsonl` for every sheet in `map.produces` (empty when there
@@ -75,6 +75,17 @@ are no records), one JSON record per line, and `<out-dir>/skipped.jsonl`, one
 left out. Other files, such as a report, are allowed. With `--existing <dir>` (a working tree),
 records whose `origin` is already there keep their ids. `--source` is the name the workspace
 gives the source, for writing references in the canonical spelling (default: the module id).
+Every mapped record carries an `origin` naming its mirror record, and no two records of one
+sheet carry the same one.
+
+**What was imported before.** `--previous` is the mirror commit `--existing` was last brought
+up to. A mapping that makes each record from the mirror alone accepts it and ignores it. One
+that writes a record for a *change* (Harvest's dated rates) uses it to tell a change in the
+vendor from an edit in the workspace. A change it may not make, because the workspace changed
+the same thing, goes to `<out-dir>/conflicts.jsonl` instead of the sheet's file, as
+`{"sheet", "ref", "fields", "reason", "record"}`, where `record` is the one it would have
+written. `--unsettled` is a file of such references, one per line, still open from an earlier
+run: the mapping reports each again until the two sides agree.
 
 ## The runner
 
@@ -95,7 +106,8 @@ gives the source, for writing references in the canonical spelling (default: the
 | `mirror <module> <repo> [--branch <name>] [-- <options>]` | Runs the mirror step. |
 | `validate <module> <repo> --ref <commit-ish>` | Runs the validate step on any commit. |
 | `map <module> <repo> <out-dir> --ref <commit-ish> [--source <name>] [--existing <dir>]` | Runs the map step on any commit. |
-| `reconcile <module> <workspace> --source <name> --mirror <commit-ish> [--branch <name>]` | Below, *Reconcile*. |
+| `reconcile <module> <workspace> --source <name> --mirror <commit-ish> [--branch <name>] [--base <commit-ish>] [--dry-run] [--apply-deletions] [--take-source <ref>] [--keep-local <ref>]` | Below, *Reconcile*. |
+| `import <module> <workspace> --source <name> --mirror-repo <repo> --mirror <commit-ish> [the options of reconcile]` | Below, *Import*. |
 | `push <module> <workspace> --source <name> --changes <file> [--branch <name>] [--mirror-branch <name>] [--dry-run]` | Below, *Push*. |
 | `check <workspace> [--branch <name>]` | Below, *Checks*: lineage, references and claims for every source, at the branch's tip. |
 
@@ -123,7 +135,73 @@ ref = "harvest:time_entries/5003"
 full id of the mirror commit the working data was last reconciled to. `skipped` lists the
 consumed mirror records the last reconcile's mapping left out, each with its reason, sorted by
 reference. Nothing in it names a remote or a branch. The first reconcile of a source writes
-the file.
+the file. It also carries what the last reconcile left open, `conflicts` and `gone` (below,
+*What a run leaves open*).
+
+## Bringing records in
+
+`reconcile` and `import` bring a mirror commit's records into a workspace by the same rule. For
+each produced sheet, records are matched by `origin`, never by path or id, and three versions
+of each are compared:
+
+- **base**: what the mirror commit the workspace was last brought up to maps to;
+- **source**: what the new mirror commit maps to;
+- **ours**: what the working branch holds.
+
+Both mappings are made now, by the same code, so a change in the mapping itself is not
+mistaken for an edit or for a change in the vendor. (It also does not reach records already
+imported: only a change in the vendor's data does.) The base is not our own last reconcile
+commit, because that holds the edits it kept, and the next run would then take them for the
+vendor's.
+
+| Case | What happens | Counted as |
+| --- | --- | --- |
+| In the source, never imported | Written | `added` |
+| Changed in the source, not here | The source's fields are written | `updated` |
+| Changed here, not in the source | Left as it is | `local edits kept` |
+| Different fields changed on each side | Our fields stay, the source's come in | `merged` |
+| The same field changed on both sides, differently | The whole record is left as it is, and reported | `conflicts` |
+| The fields that make its path changed (an entry's date) | It is one record at its new path. The old file goes, and its attachments move with it | `moved`, besides `updated` or `merged` |
+| Gone from the mirror, or now skipped by the mapping; not edited here | Reported. Deleted only with `--apply-deletions` | `deletions waiting`, or `deleted` |
+| Gone from the mirror, edited here | Reported and left, with `--apply-deletions` too | `conflicts` |
+| Deleted here, unchanged in the source | Stays deleted; listed as skipped, reason `deleted_in_workspace` | `deleted here` |
+| Deleted here, changed in the source | Stays deleted, listed the same way, and reported | `conflicts` |
+| New in the source, and the id its mapping gives belongs to a record not from this source | Not written; skipped with reason `id_taken_in_workspace`, and reported | `conflicts` |
+| In the workspace more than once | Reported, every copy left | `conflicts` |
+| No `origin`, or one naming another system | Never read as the source's, never written, moved or deleted | `not from this source` |
+
+**Fields.** Tables are compared key by key; a list is one value. A field the workspace added is
+ours. Fields a manifest lists under `together` are one unit: when each side changed any of
+them, that is a conflict, even if they changed different ones. So an entry whose minutes were
+edited here while the vendor billed it is never quietly combined.
+
+**Settling a conflict.** Either the record is edited so the two sides agree, and the next run
+brings in the rest of the source's change; or a run is told: `--keep-local <ref>` leaves the
+workspace's record and counts the source's change as seen, and `--take-source <ref>` writes the
+source's record whole (or, for one gone from the source, deletes it). `<ref>` is the record's
+`origin`. Both may be repeated, and a reference that names nothing in the run is a usage error.
+
+**What a run leaves open.** The pin moves although a conflict is open, so the conflict is kept
+in the source (or import) file: `[[conflicts]]` with the sheet, the reference, its kind, and
+for each field of the source's change not applied, a digest of its base value. `[[gone]]` keeps
+a digest of each record whose deletion is waiting, as last imported. So every later run reports
+the same conflict and can still tell what was edited here. The digests are for comparing only.
+
+**The first run on records already there.** A workspace that holds records from the source but
+no pin cannot be compared, so the run is refused (exit 2) until `--base` names the mirror commit
+those records came from. `--base` is refused once a pin is recorded. The base must be an
+ancestor of the new commit.
+
+**Dry run.** `--dry-run` does all the work of the real run, on a temporary branch, and stops
+before the working branch moves. So its counts are the real run's. It prints one line for each
+record that is added, updated, merged, moved, deleted, kept or in conflict, with field names and
+never values; both print the counts by sheet and in total. A real run prints lines only for
+conflicts and waiting deletions.
+
+**All or nothing.** A run needs gitsheets-axi 2.21 or later and refuses an older one (exit 2)
+before it reads a record. Any refusal (a record its sheet does not accept, a deletion of something
+still referred to) leaves the working branch where it was. The same run twice changes nothing
+the second time and makes no commit.
 
 ## Reconcile
 
@@ -131,18 +209,20 @@ the file.
 
 1. Resolve `--mirror` to a commit id *M*, and read the source file at the working branch's
    tip *W*. A source file naming another module is refused. If the file pins *M* already,
-   there is nothing to do: exit 0. If it pins a commit that is not an ancestor of *M*, refuse,
+   and no option asks for more, there is nothing to do: exit 0. If it pins a commit that is not an ancestor of *M*, refuse,
    because the mirror was rewritten.
 2. Report what changed: the merge base of *W* and *M* (the last reconciled mirror commit, found
    through the reconcile parents), and how many mirror files differ between it and *M*.
 3. Validate *M* with the module's validate step. A mirror that does not validate is refused.
-4. Map *M* with the module's map step, with `--existing` set to *W*'s tree, written to a
-   temporary folder (never the workspace's working tree).
-5. Load each produced sheet, in `map.produces` order, onto a temporary branch at *W*, with one
-   `gitsheets-axi upsert` per sheet. Every record is validated against the working sheet's
+4. Map *M*, and the last mirror commit, with the module's map step, with `--existing` set to
+   *W*'s tree, written to a temporary folder (never the workspace's working tree).
+5. Decide each record by *Bringing records in*, and write only what changed onto a temporary
+   branch at *W*: upserts in `map.produces` order, then deletions in the reverse order. Every record is validated against the working sheet's
    contracts and references. A produced sheet the working branch has no config for, or whose
    config does not implement the declared contract, is refused.
-6. Write the source file, pinning *M*, with the mapping's skipped list.
+6. Write the source file, pinning *M*, with the skipped list (the mapping's, and the records
+   deleted here) and what is left open. An import file for the source is removed. Recompute the
+   workspace's rollups, which gitsheets stamps with the state of `.gitsheets/`.
 7. Run the reference and claims checks (below) on the result. A failure refuses the
    reconcile.
 8. Write the reconcile commit with git plumbing: the loaded tree with the new source file,
@@ -151,9 +231,28 @@ the file.
 
 The workspace's index and working tree are never touched. The mirror's files never enter the
 working branch's tree: only the parent link is added. If the working branch is checked out,
-its files on disk are left as they were; bring them up to date with git. Records the vendor
-deleted are not deleted from the working branch; the reference check names any that now point
-at nothing.
+its files on disk are left as they were; bring them up to date with git. A record the vendor
+deleted points at nothing in *M*, so the reference check refuses the reconcile and names it
+until `--apply-deletions` or `--take-source` deletes it.
+
+## Import
+
+`import` is for a mirror kept in a repository of its own (below, *Two layouts*). It brings
+records in by the same rule and as one commit, and differs from `reconcile` in this:
+
+- The mirror's repository is only read. Nothing is written to it, not even a temporary branch.
+- The commit has one parent, because the mirror commit is not in the workspace's repository.
+  For the same reason the commit is recorded in an *import file*,
+  `.sync/imports/<source>.toml` (`module`, `name`, `imported`, and what is left open), and
+  not in a source file, whose pin must be reachable. No reference resolves through it. It is
+  outside `.gitsheets/` so that an import does not make every rollup stale.
+- The reference and claims checks need the mirror beside the records, so they do not run.
+  Import instead refuses a result that would hold one source record twice.
+- A deletion that is waiting does not stop it.
+- A produced sheet whose config does not implement the declared contract is noted, not refused.
+
+It refuses a workspace that has a source file for the source. `reconcile` takes over from an
+import file when the mirror's history has been brought into the workspace's repository.
 
 ## Push
 
@@ -244,7 +343,7 @@ records claimed more than once, and records both claimed and skipped fail.
 
 ## Shared library
 
-`sync/synclib.py` (Python) and `sync/synclib.sh` (bash), standard library and the tools the
+`sync/synclib.py` and `sync/threeway.py` (Python) and `sync/synclib.sh` (bash), standard library and the tools the
 kit already uses only (`git`, `jq`, `curl`, `gitsheets-axi`).
 
 | Need | Where |
@@ -254,7 +353,8 @@ kit already uses only (`git`, `jq`, `curl`, `gitsheets-axi`).
 | The offline stub mode: each request answered from `<dir>/<resource>/page-<n>.json` or `.status`, a missing page a 404, each URL logged | `synclib.sh`: `sl_http_get`; `synclib.py`: `stub_get` |
 | Reshaping a vendor object as a mirror stores it: nested objects flattened, nulls dropped | `synclib.sh`: `SL_JQ_LIB` |
 | The run record and watermark sheet | `synclib.sh`: `sl_watermark`, `sl_record_run` |
-| Upsert per sheet to a named branch, one commit per sheet, the old path of a moved record removed | `synclib.sh`: `sl_upsert_sheet`; `synclib.py`: `upsert` |
+| Upsert per sheet to a named branch, one commit per sheet, the old path of a moved record removed | `synclib.sh`: `sl_upsert_sheet`; `synclib.py`: `upsert`, `delete`, `fresh_rollups` |
+| Comparing base, source and ours: one record, one sheet | `threeway.py`: `merge_record`, `plan_sheet` |
 | Reading a sheet at any commit from git objects | `synclib.py`: `Tree` |
 | Starting a mirror line, reconcile commits, temporary branches | `synclib.py`: `init_mirror`, `reconcile_commit`, `temp_branch` |
 | The reference parser and printer | `synclib.py`: `parse_ref`, `format_ref` |
@@ -269,6 +369,22 @@ the timesheet and the ledger). Its behaviour documented in `mappings/harvest/REA
 unchanged: the same mirror output for the same input, and the same mapping output byte for
 byte, plus `skipped.jsonl`. Its references keep the older spelling.
 
+**Rates and assignments are refreshed.** Every sync lists all of Harvest's task assignments and
+user assignments, whole and not since the watermark, so a mirror that missed some catches up.
+On import a rate Harvest changed becomes a new dated Rate record. A rate changed or removed only
+in the workspace gets none, and one changed on both sides is a conflict. A Rate record whose
+assignment is gone is reported as a conflict, because its mapping does not say what it was; it
+is deleted only by naming it.
+
+**Deletions leave the mirror by an explicit step.** Harvest's lists since a time do not report
+deleted records, so a sync never deletes. `sync.sh --reconcile <sheet>` lists the mirror's
+records that Harvest no longer returns, and with `--remove` takes out those that Harvest also
+answers 404 for by id. Only then does an import see them as deleted.
+
+**Fields that go together:** an entry's `minutes`, `billable`, `billed`, `billed_rate` and
+`invoice`; a project's `billable` and `billing`; an invoice's lines, amounts, kind and
+currency; a payment's amount and currency.
+
 It consumes `users` (claimed by `people`), `clients` (by `clients` and `customers`),
 `projects`, `tasks`, `time-entries`, `invoices`, `invoice-payments` (by `payments`) and
 `user-cost-rates` (by `people`, through each cost-rate item's `origin`). Its skip reasons are
@@ -280,7 +396,9 @@ those the mapping already counts: `timer_running`, `zero_hours`, `rounds_to_zero
 estimates, company, export runs) are validated and read, but not consumed one record to one.
 
 **Two layouts.** The mirror may be a branch of a repository of its own, mapped with
-`harvest_to_timesheet.py` and loaded with `load.sh` into separate timesheet and ledger
-repositories, as today. Or it may be a mirror line in the workspace's repository, reconciled
+`harvest_to_timesheet.py` and loaded once with `load.sh` into new, separate timesheet and
+ledger repositories, or brought into a workspace holding both kits' sheets with `import`, first
+and every later time. `load.sh` refuses repositories that exist, because loading over records
+overwrites edits and leaves a moved record in twice. Or it may be a mirror line in the workspace's repository, reconciled
 onto a working branch that holds both kits' sheets. Moving from the first to the second is in
 `mappings/harvest/README.md`, *Moving to a mirror in the workspace*.

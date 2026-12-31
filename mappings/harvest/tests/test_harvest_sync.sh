@@ -23,6 +23,8 @@
 # 7. a fetched record that breaks a vendor contract fails the run, with no
 #    run record
 # 8. --reconcile reports mirror records Harvest no longer returns
+# 9. --remove takes them out of the mirror, only once Harvest answers 404 for
+#    each by id
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 sync="$here/../sync.sh"
@@ -67,7 +69,8 @@ page() {  # page <resource> <n> <next-page or ""> <total> [<list key>] : reads r
     > "$work/api/$1/page-$2.json"
 }
 for pair in users:users clients:clients projects:projects tasks:tasks invoices:invoices \
-            expenses:expenses estimates:estimates; do
+            expenses:expenses estimates:estimates project-task-assignments:task_assignments \
+            project-user-assignments:user_assignments; do
   sheet=${pair%%:*}; res=${pair#*:}
   q "$work/fixture" harvest "$sheet" | jq -c ".[] | $nest" > "$work/$res.raw"
   page "$res" 1 "" "$(wc -l < "$work/$res.raw")" < "$work/$res.raw"
@@ -102,7 +105,8 @@ check "exit 0" "[ $rc -eq 0 ]" || cat "$work/err"
 check "both pages of time entries fetched" "grep -q 'time_entries?per_page=2000\$' '$work/requests.log' && grep -q 'time_entries?page=2&per_page=2000' '$work/requests.log'"
 check "a first run fetches everything (no updated_since)" "! grep -q updated_since '$work/requests.log'"
 check "the token is never printed" "! grep -rq tok-not-a-real-secret '$work/out' '$work/err'"
-for s in users clients projects tasks time-entries invoices expenses estimates invoice-payments user-cost-rates; do
+for s in users clients projects tasks time-entries invoices expenses estimates invoice-payments user-cost-rates \
+         project-task-assignments project-user-assignments; do
   check "$s: the synced records equal the fixture's" "[ \"\$(q '$m' harvest $s)\" = \"\$(q '$work/fixture' harvest $s)\" ]"
 done
 check "payments asked for per invoice, cost rates per user, with no updated_since" "grep -q 'invoices/9001/payments?per_page=2000\$' '$work/requests.log' && grep -q 'invoices/9002/payments?per_page=2000\$' '$work/requests.log' && grep -q 'users/11/cost_rates?per_page=2000\$' '$work/requests.log' && grep -q 'users/12/cost_rates?per_page=2000\$' '$work/requests.log'"
@@ -120,7 +124,7 @@ before=$(commits); : > "$work/requests.log"
 HARVEST_SYNC_CLOCK=2026-05-01T13:00:00Z run; rc=$?
 check "exit 0" "[ $rc -eq 0 ]"
 check "updated_since is the last start less 300 seconds, on all eight lists" "[ \$(grep -c 'per_page=2000&updated_since=2026-05-01T11:55:00Z\$' '$work/requests.log') -eq 8 ]"
-check "child lists never carry updated_since" "! grep -E '/(payments|cost_rates)\\?' '$work/requests.log' | grep -q updated_since"
+check "assignments and child lists never carry updated_since" "grep -q '/task_assignments?per_page=2000\$' '$work/requests.log' && grep -q '/user_assignments?per_page=2000\$' '$work/requests.log' && ! grep -E '(_assignments|/payments|/cost_rates)\\?' '$work/requests.log' | grep -q updated_since"
 check "only the run record was committed" "[ \$(commits) -eq \$((before + 1)) ]"
 runs=$(q "$m" harvest export-runs)
 check "the run record keeps updated_since and changed nothing" "jq -e '.[1].mode == \"since\" and .[1].updated_since == \"2026-05-01T11:55:00Z\" and ([.[1].changed[]] | add) == 0' <<<'$runs' >/dev/null"
@@ -144,6 +148,10 @@ check "reported: changed 2, moved 1" "grep -qx 'time-entries: fetched 10, change
 jq -c 'if .id == 7103 then .amount = 65.0 else . end' "$work/user-cost-rates.12.raw" | page users/12/cost_rates 1 "" 1 cost_rates
 HARVEST_SYNC_CLOCK=2026-05-02T13:00:00Z run; rc=$?
 check "a changed cost rate updates in place" "[ $rc -eq 0 ] && grep -qx 'user-cost-rates: fetched 3, changed 1, moved 0' '$work/out' && git -C '$m' show harvest:user-cost-rates/ben-okafor/7103.toml | grep -qE '^amount = 65(\\.0)?$'"
+
+jq -c 'if .id == 4002 then .hourly_rate = 145.0 else . end' "$work/user_assignments.raw" | page user_assignments 1 "" 2
+HARVEST_SYNC_CLOCK=2026-05-02T14:00:00Z run; rc=$?
+check "a changed assignment rate updates in place" "[ $rc -eq 0 ] && grep -qx 'project-user-assignments: fetched 2, changed 1, moved 0' '$work/out' && git -C '$m' show harvest:project-user-assignments/102/4002.toml | grep -qE '^hourly_rate = 145(\.0)?$'"
 
 echo "== 5. --dry-run"
 jq -c 'if .id == 5002 then .notes = "Dry" else . end' "$work/te2.raw" | sed -n 1,6p | page time_entries 1 2 10
@@ -191,6 +199,26 @@ run --reconcile time-entries --from 2026-03-04 --to 2026-03-04; rc=$?
 check "a narrower window is named in the report" "grep -q '^time-entries with spent_date from 2026-03-04 to 2026-03-04: ' '$work/out'"
 run --reconcile clients; rc=$?
 check "an undated sheet is listed whole" "[ $rc -eq 0 ] && grep -qx 'clients: 1 in Harvest, 1 in the mirror' '$work/out'"
+
+
+echo "== 9. --reconcile --remove"
+run --remove; rc=$?
+check "--remove without --reconcile is a usage error" "[ $rc -eq 2 ]"
+mkdir -p "$work/api/time_entries/5008"; echo 200 > "$work/api/time_entries/5008/page-1.status"
+run --reconcile time-entries --from 2026-03-01 --to 2026-03-31 --remove; rc=$?
+check "a record Harvest still has by id is kept and named" "[ $rc -eq 0 ] && grep -q '^kept 5008: ' '$work/out' && [ \"\$(head)\" = '$before' ]" || cat "$work/err"
+echo 500 > "$work/api/time_entries/5008/page-1.status"
+run --reconcile time-entries --from 2026-03-01 --to 2026-03-31 --remove; rc=$?
+check "any other status stops it, removing nothing" "[ $rc -eq 1 ] && [ \"\$(head)\" = '$before' ]"
+rm -r "$work/api/time_entries/5008"
+run --reconcile time-entries --from 2026-03-01 --to 2026-03-31 --remove; rc=$?
+check "a record Harvest answers 404 for is removed, in one commit" "[ $rc -eq 0 ] && grep -qx 'removed from the mirror: 1' '$work/out' && [ \"\$(git -C '$m' diff --name-status '$before' harvest)\" = \"\$(printf 'D\ttime-entries/ben-okafor/2026/03/05/5008.toml')\" ]" || cat "$work/err"
+page task_assignments 1 "" 1 < <(sed -n 1p "$work/task_assignments.raw")
+run --reconcile project-task-assignments --remove; rc=$?
+check "assignments are covered too, asked for under their project" "[ $rc -eq 0 ] && ! git -C '$m' cat-file -e harvest:project-task-assignments/101/3002.toml 2>/dev/null && grep -q 'projects/101/task_assignments/3002\$' '$work/requests.log'" || cat "$work/err"
+page task_assignments 1 "" 0 < /dev/null; now=$(head)
+run --reconcile project-task-assignments --remove; rc=$?
+check "an empty answer removes nothing" "[ $rc -eq 1 ] && [ \"\$(head)\" = '$now' ]"
 
 if [ "$fail" -eq 0 ]; then echo "== all tests passed"; else echo "== FAILED"; fi
 exit "$fail"

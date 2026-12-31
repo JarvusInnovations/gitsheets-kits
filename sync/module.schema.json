@@ -89,7 +89,11 @@
             "additionalProperties": false,
             "properties": {
               "sheet": {"$ref": "#/$defs/sheet"},
-              "contract": {"type": "string", "pattern": "^[a-z0-9.-]+/[a-z0-9-]+(/[a-z0-9-]+)*/v[0-9]+$"}
+              "contract": {"type": "string", "pattern": "^[a-z0-9.-]+/[a-z0-9-]+(/[a-z0-9-]+)*/v[0-9]+$"},
+              "together": {
+                "type": "array",
+                "items": {"type": "array", "minItems": 2, "items": {"type": "string", "minLength": 1}}
+              }
             }
           }
         },

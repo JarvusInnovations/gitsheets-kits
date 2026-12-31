@@ -24,7 +24,10 @@
 #    re-mirror; a vendor that drops a change fails with exit 3
 # 5. references: a reference to a record that exists only after the pin fails
 #    check until a reconcile moves the pin; a reconcile to a mirror state where
-#    a referenced record is gone is refused and names it
+#    a referenced record is gone is refused and names it; --apply-deletions
+#    deletes it
+# 6. a reconcile keeps edits, deletions and records made in the workspace, and
+#    --take-source settles a conflict
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 kit=$(cd "$here/.." && pwd)
@@ -117,6 +120,7 @@ for pair in repo:people repo:clients repo:projects repo:tasks repo:rates repo:ti
 done
 check "every record is byte for byte what load.sh writes" "[ $same -eq 1 ]"
 sync check "$ws"; check "check: lineage, references and claims pass" "[ $rc -eq 0 ] && grep -qx 'check: ok' '$work/out'" || cat "$work/out"
+check "the rollups are fresh although the pin moved" "(cd '$ws' && $AXI --branch data rollup time-entries-yearly --check | grep -q '^result: fresh')"
 sync reconcile harvest "$ws" --source harvest --mirror "$m1"
 check "reconciling the pinned commit again does nothing" "[ $rc -eq 0 ] && grep -q 'already reconciled' '$work/out' && [ \"\$(tip '$ws' data)\" = '$d1' ]"
 sync status harvest "$ws" --source harvest
@@ -151,7 +155,8 @@ del(.slug, .user_slug) | nest'
 q() { (cd "$mirror" && $AXI --branch main query "$1" --ndjson-out="$work/q.ndjson" >/dev/null) && jq -sc 'sort_by(.id)' "$work/q.ndjson"; }
 page() { mkdir -p "$work/api/$1"; jq -s --arg k "$2" '{($k): ., total_entries: length, links: {next: null}}' > "$work/api/$1/page-1.json"; }
 for pair in users:users clients:clients projects:projects tasks:tasks invoices:invoices expenses:expenses \
-            estimates:estimates time-entries:time_entries; do
+            estimates:estimates time-entries:time_entries project-task-assignments:task_assignments \
+            project-user-assignments:user_assignments; do
   q "${pair%%:*}" | jq -c ".[] | $nest" | page "${pair#*:}" "${pair#*:}"
 done
 for id in 9001 9002; do q invoice-payments | jq -c ".[] | select(.invoice_id == $id) | del(.invoice_id) | $nest" | page "invoices/$id/payments" invoice_payments; done
@@ -215,6 +220,27 @@ sync mirror fake-books "$ws3"
 d=$(tip "$ws3" data)
 sync reconcile fake-books "$ws3" --source books --mirror mirror/books
 check "a reconcile to a mirror state where a referenced record is gone: refused, naming it" "[ $rc -eq 1 ] && grep -q 'customers/books-2.toml origin books:contacts:2: no record 2 in contacts' '$work/out' && [ \"\$(tip '$ws3' data)\" = '$d' ]"
+sync reconcile fake-books "$ws3" --source books --mirror mirror/books --apply-deletions --dry-run
+check "a dry run with --apply-deletions says so and writes nothing" "[ $rc -eq 0 ] && grep -qx '  deleted: customers books:contacts:2: deleted in the source' '$work/out' && grep -q 'nothing was written' '$work/out' && [ \"\$(tip '$ws3' data)\" = '$d' ]" || cat "$work/err" "$work/out"
+sync reconcile fake-books "$ws3" --source books --mirror mirror/books --apply-deletions
+check "with --apply-deletions the reconcile goes through and the record is gone" "[ $rc -eq 0 ] && ! git -C '$ws3' cat-file -e data:customers/books-2.toml 2>/dev/null" || cat "$work/err" "$work/out"
+sync check "$ws3"; check "and check passes" "[ $rc -eq 0 ]"
+
+echo "== 6. reconcile keeps work done here"
+name() { ( cd "$ws3" && $AXI --branch data patch customers "{\"id\": \"$1\"}" --patch "{\"$2\": \"$3\"}" >/dev/null ); }
+name books-1 name "Renamed here"
+( cd "$ws3" && $AXI --branch data delete customers books-4 >/dev/null \
+    && echo '{"id": "by-hand", "name": "Made here"}' | $AXI --branch data upsert customers >/dev/null )
+echo '{"id": 1, "display_name": "Renamed there"}' > "$FAKE_BOOKS_VENDOR/contacts/1.json"
+sync mirror fake-books "$ws3"
+sync reconcile fake-books "$ws3" --source books --mirror mirror/books
+check "a record changed on both sides is a conflict and is left alone" "[ $rc -eq 0 ] && grep -qx '  conflicts: customers books:contacts:1: changed here and in the source: name' '$work/out' && git -C '$ws3' show data:customers/books-1.toml | grep -qx 'name = \"Renamed here\"'" || cat "$work/err" "$work/out"
+check "a record deleted here stays deleted, listed as skipped with that reason" "! git -C '$ws3' cat-file -e data:customers/books-4.toml 2>/dev/null && git -C '$ws3' show data:.gitsheets/sources/books.toml | grep -qx 'reason = \"deleted_in_workspace\"'"
+check "a record made here is untouched" "git -C '$ws3' show data:customers/by-hand.toml | grep -qx 'name = \"Made here\"'"
+sync check "$ws3"; check "check passes with a conflict open" "[ $rc -eq 0 ]" || cat "$work/out"
+sync reconcile fake-books "$ws3" --source books --mirror mirror/books --take-source books:contacts:1
+check "--take-source settles it from the same mirror commit" "[ $rc -eq 0 ] && git -C '$ws3' show data:customers/books-1.toml | grep -qx 'name = \"Renamed there\"' && ! git -C '$ws3' show data:.gitsheets/sources/books.toml | grep -q conflicts" || cat "$work/err" "$work/out"
+sync check "$ws3"; check "check passes after it" "[ $rc -eq 0 ]" || cat "$work/out"
 check "no temporary branch is left behind" "[ -z \"\$(git -C '$ws3' branch --list 'sync-tmp/*')\" ]"
 
 if [ "$fail" -eq 0 ]; then echo "== all tests passed"; else echo "== FAILED"; fi
