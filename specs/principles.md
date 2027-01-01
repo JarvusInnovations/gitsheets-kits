@@ -43,20 +43,23 @@ system we do not control, so it must be free to change on its own schedule, apar
 work. A person never writes a mirror commit, and a mirror is never merged into anything. A
 module conventionally pushes its mirror to a branch named `mirror/<vendor>` in the
 workspace's repository, but that name is a convenience only: no data, check or reference
-depends on a branch name, because a branch is a movable pointer outside the lineage.
+depends on a branch name, because a branch is a movable pointer outside the lineage. The one
+place a branch is written down is gitsheets' declaration of the source, which says where to look
+for newer commits and never which commit the data came from.
 
 **The working branch names each source and pins it by commit.** The working branch carries
-one small file per source, `.gitsheets/sources/<source>.toml`, holding the source's name
+one small file per source, `.sync/<source>.toml`, holding the source's name
 (for example `harvest`), the module that feeds it, and the id of the mirror commit the
-working data was last reconciled to. Nothing about remotes or branches.
+working data was last reconciled to. Nothing about remotes or branches. Beside it, in
+gitsheets' own form, `.gitsheets/sources/<source>.toml` declares the source to gitsheets.
 
 **A reconcile commit binds the two by lineage.** The commit on the working branch that brings
 mapped records in from a mirror does three things together:
 
 1. It takes the mirror commit as an additional parent. Its tree is the working branch's own:
-   only the mapped records and the source file change, and no mirror file enters it.
+   only the mapped records and the source's files change, and no mirror file enters it.
 2. It carries one trailer per source it reconciles, `Reconciled: <source>=<mirror commit id>`.
-3. It writes the same commit id into that source's file.
+3. It writes the same commit id into that source's state file.
 
 The parent keeps the mirror's objects reachable from the working branch and lets the next
 reconcile find what changed by merge base. The trailer says which parent is which source when
