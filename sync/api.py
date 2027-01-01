@@ -192,8 +192,8 @@ class Client:
         self._sent.append(time.monotonic())
 
     def get(self, url, params=None, headers=None):
-        """The JSON body, or None for a 304. Raises Refused for a 4xx that is
-        about this resource, SyncError when the run has to stop."""
+        """The JSON body, or None for a 304. Raises Refused for a 401,
+        403 or 404, SyncError when the run has to stop."""
         if params:
             url += '?' + urllib.parse.urlencode(params)
         what = urllib.parse.urlsplit(url).path
@@ -236,9 +236,10 @@ class Client:
                     continue
                 elif 300 <= err.code < 400:
                     raise SyncError(f'GET {what}: HTTP {err.code}, a redirect, which is not followed')
-                else:
-                    raise Refused(err.code, {401: 'not authorised', 403: 'not permitted', 404: 'not found'}
-                                  .get(err.code, 'request refused'))
+                elif err.code in (401, 403, 404):
+                    raise Refused(err.code, {401: 'not authorised', 403: 'not permitted', 404: 'not found'}[err.code])
+                else:  # a request the API cannot accept is a fault here, not a refusal
+                    raise SyncError(f'GET {what}: HTTP {err.code}; nothing was written')
             except ValueError:
                 raise SyncError(f'GET {what}: the answer is not JSON')
             except (OSError, http.client.HTTPException) as err:

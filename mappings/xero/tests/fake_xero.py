@@ -17,7 +17,7 @@ def bank_transaction(n, account=1, amount=10.0, **more):
     return {'BankTransactionID': uid(100 + n), 'Type': 'SPEND', 'Date': '/Date(1767225600000+0000)/', 'Total': amount,
             'BankAccount': {'AccountID': uid(10 + account), 'Name': f'Till {account}'}, 'Reference': None,
             'LineItems': [{'Description': 'String', 'UnitAmount': 0.1234, 'Tracking': []}],
-            'UpdatedDateUTC': 'x', '_updated': '2027-01-01T00:00:00', **more}
+            'UpdatedDateUTC': 'x', '_updated': '2000-01-01T00:00:00', **more}
 
 
 class FakeXero:
@@ -25,13 +25,15 @@ class FakeXero:
         self.data = {
             'Organisation': [ORG],
             'Accounts': [{'AccountID': uid(11), 'Code': '090', 'Name': 'Till 1'}, {'AccountID': uid(12), 'Code': None, 'Name': 'Till 2'}],
+            'Contacts': [{'ContactID': uid(500), 'Name': 'Ana Example'}],
             'BankTransactions': [bank_transaction(n, account=1 + n % 2) for n in range(5)],
-            'Journals': [{'JournalID': uid(200 + n), 'JournalNumber': n * 3, 'CreatedDateUTC': '/Date(1767225600000+0000)/'} for n in range(1, 151)],
+            'Journals': [{'JournalID': uid(200 + n), 'JournalNumber': n * 3, 'JournalDate': '/Date(1767225600000+0000)/'} for n in range(1, 151)],
             'Folders': [{'Id': uid(300), 'Name': 'Inbox'}],
             'Files': [{'Id': uid(301 + n), 'Name': f'{n}.pdf', 'Size': 9} for n in range(3)],
             'Assets': [{'assetId': uid(400), 'assetStatus': 'DRAFT'}, {'assetId': uid(401), 'assetStatus': 'DISPOSED'}],
         }
         self.refuse = {'Receipts': (401, {'WWW-Authenticate': 'Bearer error="insufficent_scope"'}), 'ExpenseClaims': (403, {})}
+        self.tenants = ['tenant-1']
         self.once = {}         # resource: [(status, headers)] answered first, one per call
         self.token = 'refresh-0'
         self.renewals = 0
@@ -66,21 +68,27 @@ class FakeXero:
             def do_GET(self):
                 u = urllib.parse.urlsplit(self.path)
                 q = dict(urllib.parse.parse_qsl(u.query))
-                res = u.path.rsplit('/', 1)[1]
-                fake.requests.append(('GET', res, q, dict(self.headers)))
+                if not self.headers.get('User-Agent', '').startswith('gitsheets-kits'):
+                    return self.answer(404)  # something else on this machine, trying the port
+                res, _, one = u.path.split('/', 3)[-1].partition('/') if u.path != '/connections' else ('connections', '', '')
+                fake.requests.append(('GET', res + (f'/{one}' if one else ''), q, dict(self.headers)))
                 if fake.on_get:
                     fake.on_get(res)
                 if self.headers.get('Authorization') != f'Bearer access-{fake.renewals}':
                     return self.answer(401)
                 if res == 'connections':
                     return self.answer(200, [{'tenantId': 'tenant-1', 'tenantType': 'ORGANISATION'}])
-                if self.headers.get('Xero-Tenant-Id') != 'tenant-1':
+                if self.headers.get('Xero-Tenant-Id') not in fake.tenants:
                     return self.answer(403)
+                if one:
+                    return self.answer(200 if any(one in r.values() for r in fake.data.get(res, [])) else 404, {})
                 if fake.once.get(res):
                     status, headers = fake.once[res].pop(0)
                     return self.answer(status, None, headers)
                 if res in fake.refuse:
                     return self.answer(fake.refuse[res][0], None, fake.refuse[res][1])
+                if self.headers['Xero-Tenant-Id'] == 'tenant-2' and res == 'Organisation':
+                    return self.answer(200, {'Organisations': [{**ORG, 'OrganisationID': uid(2)}]})
                 self.answer(200, fake.page(res, q, self.headers.get('If-Modified-Since')))
 
         self.server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
@@ -104,6 +112,8 @@ class FakeXero:
             return {res: rows}
         at = (int(q['page']) - 1) * self.page_size
         out = {{'Files': 'Items', 'Assets': 'items', 'projects': 'items'}.get(res, res): rows[at:at + self.page_size]}
+        if res in ('Quotes', 'LinkedTransactions'):  # Xero gives these no count
+            return out
         if res == 'Files':
             return {**out, 'TotalCount': len(rows), 'PerPage': self.page_size}
         return {**out, 'pagination': {'page': int(q['page']), 'pageSize': self.page_size, 'itemCount': len(rows) + self.miscount}}

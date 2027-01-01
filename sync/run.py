@@ -21,7 +21,8 @@ commit id once; nothing stored names a branch.
 Exit 0 done; 1 the step failed or a check found failures, and nothing was
 moved; 2 usage, unknown module or a manifest that does not conform; 3 a push
 was written but the re-mirror does not show it; 4 refused: a push for a pull
-module, or a change set with no approval.
+module, or a change set with no approval; 5 a mirror was brought up to date but
+for a collection the vendor no longer lets it read.
 
 Standard library only (Python 3.11+), with git and gitsheets-axi.
 """
@@ -48,11 +49,15 @@ def say(*lines):
         print(line)
 
 
+LOST = 5
+
+
 def run_step(manifest, step, args):
-    """Run a module command; its exit 2 is a usage error, any other failure 1."""
+    """Run a module command; its exit 2 is a usage error, any other failure 1.
+    Returns 0, or LOST from a mirror step that did its work but lost a collection."""
     r = subprocess.run(manifest.command(step) + args)
-    if r.returncode == 0:
-        return
+    if r.returncode == 0 or (step == 'mirror' and r.returncode == LOST):
+        return r.returncode
     if r.returncode == 2:
         raise SyncError(f'{manifest.id} {step}: usage error (exit 2)', 2)
     raise SyncError(f'{manifest.id} {step}: failed (exit {r.returncode})', 1)
@@ -138,8 +143,7 @@ def cmd_init_mirror(a):
 def cmd_mirror(a):
     m = sl.load_manifest(a.module)
     repo = repo_dir(a.repo)
-    run_step(m, 'mirror', [repo, '--branch', a.branch or m.mirror_branch] + a.rest)
-    return 0
+    return run_step(m, 'mirror', [repo, '--branch', a.branch or m.mirror_branch] + a.rest)
 
 
 def cmd_validate(a):

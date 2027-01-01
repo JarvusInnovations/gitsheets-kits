@@ -17,16 +17,20 @@ that Xero pages are asked only for what changed since the last commit.
                has them, and layout.toml for a sheet it does not have yet
   --full       ask for every record, also the unchanged ones
   --since      ask for what changed since this UTC time, no later than the mirror's own
-  --remove     take out records a complete list no longer returns
+  --remove     take out records a whole list no longer returns and Xero answers 404 for
   --dry-run    read, report, write nothing
 
-Exit 0 up to date (also with collections Xero refused, each named); 1 stopped
-or failed, nothing written, and the next run goes on from what was read; 2 usage.
+Exit 0 up to date; 1 stopped or failed, nothing written, and the next run goes
+on from what was read; 2 usage; 5 up to date but for a collection the mirror
+has read before and Xero now refuses. One never read is named and exits 0.
 """
 import argparse
+import collections
 import datetime
+import hashlib
 import os
 import sys
+import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..', '..', 'sync'))
@@ -41,7 +45,8 @@ MARGIN = 300  # seconds asked for again, for clocks that differ and records save
 
 # How each resource of the manifest is read. list: the field its records come
 # in, default the resource's own name, None for a bare array. page: records per
-# page; a resource without it answers whole, in one call. since: it can answer
+# page; a resource without it answers whole, in one call. size_param: how the
+# page size is asked for, None where Xero fixes it. since: it can answer
 # only what changed. variants: one read per set of parameters. Four decimals
 # (unitdp) are asked for wherever Xero documents them; else it rounds to two.
 FOUR = {'unitdp': 4}
@@ -51,15 +56,16 @@ HOW = {
     'TrackingCategories': {'params': ALL},
     'Items': {'params': FOUR},
     'Contacts': {'page': 1000, 'since': True, 'params': ALL},
-    'Invoices': {'page': 1000, 'since': True, 'params': FOUR},
+    'Invoices': {'page': 1000, 'since': True, 'params': {**FOUR, **ALL}},
     'CreditNotes': {'page': 1000, 'since': True, 'params': FOUR},
-    'Quotes': {'page': 1000, 'since': True},
+    'Quotes': {'page': 100, 'size_param': None, 'since': True},
     'PurchaseOrders': {'page': 1000, 'since': True},
     'LinkedTransactions': {'page': 100, 'size_param': None},
     'Payments': {'page': 1000, 'since': True},
     'Prepayments': {'page': 1000, 'since': True, 'params': FOUR},
     'Overpayments': {'page': 1000, 'since': True, 'params': FOUR},
     'BankTransactions': {'page': 1000, 'since': True, 'params': FOUR},
+    'BankTransfers': {'params': {'includeDeleted': 'true'}},
     'ManualJournals': {'page': 1000, 'since': True},
     'Receipts': {'params': FOUR},
     'Files': {'api': 'files', 'list': 'Items', 'page': 100, 'size_param': 'pagesize'},
@@ -68,6 +74,7 @@ HOW = {
                'variants': [{'status': s} for s in ('DRAFT', 'REGISTERED', 'DISPOSED')]},
     'projects': {'api': 'projects', 'list': 'items', 'page': 50},
 }
+NO_ADDRESS = ('Organisation', 'Currencies', 'PaymentServices')  # no record can be asked for by id
 # Read-only. Journals and PaymentServices need scopes an app may not be able to
 # get, and asking for one it cannot have fails the whole consent: --scope adds them.
 SCOPES = ['offline_access', *(f'accounting.{s}.read' for s in (
@@ -88,6 +95,10 @@ def base_url(name, default):
     return api.check_url(os.environ.get(name) or default)
 
 
+def resource_url(how, resource):
+    return f'{base_url("XERO_API_URL", "https://api.xero.com")}/{BASES[how.get("api", "accounting")]}/{resource}'
+
+
 def connect(env_file):
     if not env_file:
         raise sl.SyncError('name the credentials file with --env-file or XERO_ENV_FILE', 2)
@@ -104,10 +115,12 @@ def connect(env_file):
     return client
 
 
-def read_pages(client, url, how, resource, params, headers, key):
-    """Every record, and the count Xero says there are (None when it gives none)."""
+def read_pages(client, url, how, resource, params, headers):
+    """Every record in the order sent, and the count Xero says there are (None
+    when it gives none). A list with no count ends only at an empty page: a
+    short page is not proof, because Xero may give fewer than were asked for."""
     field = how.get('list', resource)
-    size, out, page = how.get('page'), {}, 0
+    size, out, page = how.get('page'), [], 0
     while True:
         page += 1
         q = dict(params)
@@ -117,27 +130,17 @@ def read_pages(client, url, how, resource, params, headers, key):
                 q[how.get('size_param', 'pageSize')] = size
         body = client.get(url, q, headers)
         if body is None:  # 304: nothing changed
-            return list(out.values()), None
+            return out, None
         records = body if field is None else body.get(field)
         if not isinstance(records, list):  # never read as an empty list
             raise sl.SyncError(f'{resource}: the answer has no list {field or ""}; nothing was written')
-        known = len(out)
-        for r in records:
-            if r.get(key) in (None, ''):
-                raise sl.SyncError(f'{resource}: a record has no {key}; nothing was written')
-            out[str(r[key])] = r
+        if size and records and records == out[-len(records):]:
+            raise sl.SyncError(f'{resource}: page {page} repeats the page before it; nothing was written')
+        out += records
         info = {} if field is None else body.get('pagination') or {}
         total = info.get('itemCount', None if field is None else body.get('TotalCount'))
-        if not size:
-            return list(out.values()), None
-        if total is not None:
-            done = page * (info.get('pageSize') or body.get('PerPage') or size) >= total
-        else:
-            done = len(records) < size
-        if done or not records:
-            return list(out.values()), total
-        if len(out) == known:
-            raise sl.SyncError(f'{resource}: page {page} repeats the records before it; nothing was written')
+        if not size or not records or (total is not None and len(out) >= total):
+            return out, total
 
 
 def read_journals(client, url, after):
@@ -159,7 +162,7 @@ def read_journals(client, url, after):
 def read_collection(client, sheet, since, last_journal):
     resource, key = sheet['resource'], sheet['key']
     how = HOW.get(resource, {})
-    url = f'{base_url("XERO_API_URL", "https://api.xero.com")}/{BASES[how.get("api", "accounting")]}/{resource}'
+    url = resource_url(how, resource)
     since = since if how.get('since') else None
     headers = {'If-Modified-Since': since.rstrip('Z')} if since else {}
     read = mirror.Read(sheet['name'], resource, key, complete=not since)
@@ -167,20 +170,45 @@ def read_collection(client, sheet, since, last_journal):
         if resource == 'Journals':
             read.records, read.complete = read_journals(client, url, last_journal), not last_journal
             return read
-        read.records = []
-        for variant in how.get('variants', [{}]):
-            for attempt in (1, 2):
-                records, total = read_pages(client, url, how, resource, {**how.get('params', {}), **variant}, headers, key)
-                if total is None or total == len(records):
-                    break
-                if attempt == 2:
-                    raise sl.SyncError(f'{resource}: read {len(records)} records but Xero counts {total}, twice; '
-                                       'nothing was written, run again')
-                log(f'{resource}: read {len(records)} records but Xero counts {total}; reading again')
-            read.records += records
+        # A list that changes while its pages are read can repeat a record or
+        # leave one out, so it is read once more before the run gives up.
+        for attempt in (1, 2):
+            records, problem = [], None
+            for variant in how.get('variants', [{}]):
+                got, total = read_pages(client, url, how, resource, {**how.get('params', {}), **variant}, headers)
+                if total is not None and total != len(got):
+                    problem = f'read {len(got)} records but Xero counts {total}'
+                records += got
+            twice = [k for k, n in collections.Counter(str(r.get(key)) for r in records).items() if n > 1]
+            if twice:
+                problem = f'{len(twice)} id(s) came more than once, such as {twice[0]}'
+            if not problem:
+                read.records = records
+                return read
+            log(f'{resource}: {problem}' + ('; reading again' if attempt == 1 else ''))
+        raise sl.SyncError(f'{resource}: {problem}, twice; nothing was written')
     except api.Refused as err:
         read.records, read.http_status, read.reason = None, err.status, err.reason
     return read
+
+
+def confirm_gone(client, sheet, read, tree):
+    """Which mirrored records a whole list left out Xero no longer has: each is
+    asked for by its id, and only a 404 counts. A list that answers in one call
+    and has no address per record is taken at its word, unless it is empty."""
+    resource, key = sheet['resource'], sheet['key']
+    how = HOW.get(resource, {})
+    missing = {str(r[key]) for r in tree.sheet(sheet['name'])} - {str(r[key]) for r in read.records}
+    if resource in NO_ADDRESS:
+        return sorted(missing) if read.records else []
+    gone = []
+    for k in sorted(missing):
+        try:
+            client.get(f'{resource_url(how, resource)}/{urllib.parse.quote(k, safe="")}')
+        except api.Refused as err:
+            if err.status == 404:
+                gone.append(k)
+    return gone
 
 
 def cmd_mirror(a):
@@ -200,7 +228,8 @@ def cmd_mirror(a):
             raise sl.SyncError('--since is a UTC time such as 2027-01-31T00:00:00Z', 2)
     tree = sl.Tree(a.repo, tip)
     client = connect(a.env_file)
-    keep = mirror.Resume(a.repo, f'xero-{a.branch}', tip, {'full': a.full, 'since': a.since},
+    keep = mirror.Resume(a.repo, f'xero-{a.branch}', tip,
+                         {'full': a.full, 'since': a.since, 'organisation': hashlib.sha256(client.headers['Xero-Tenant-Id'].encode()).hexdigest()},
                          datetime.datetime.now(datetime.timezone.utc).strftime(UTC))
     if keep.resumed:
         log(f'going on with the run started {keep.started}')
@@ -218,29 +247,43 @@ def cmd_mirror(a):
             if sheet['resource'] == 'Journals' and since and not a.full:
                 held = max((int(r['JournalNumber']) for r in tree.sheet(name)), default=0)
             read = read_collection(client, sheet, None if a.full else since, held)
-            keep.put(read)
+            if any(r.get(sheet['key']) in (None, '') for r in read.records or []):
+                # Before it is kept, or every later run would stop at the same answer.
+                raise sl.SyncError(f'{name}: a record has no {sheet["key"]}; nothing was written')
+            if name != 'organisation':  # asked for in every run, so the check below is of these credentials
+                keep.put(read)
             log(f'{name}: ' + (f'refused, HTTP {read.http_status} ({read.reason})' if read.records is None
                                else f'{len(read.records)} records' + ('' if read.complete else ' changed')))
-        if name == 'organisation' and read.records:
+        if name == 'organisation':
+            if not read.records:
+                raise sl.SyncError('Xero does not say which organisation these credentials reach; nothing was written')
             ids = {r[sheet['key']] for r in tree.sheet(name)}
             if ids and ids != {r[sheet['key']] for r in read.records}:
                 keep.clear()
                 raise sl.SyncError('these credentials reach another organisation than the one this mirror holds; nothing was written')
         reads.append(read)
+    if a.remove:
+        for sheet, read in zip(manifest.sheets.values(), reads):
+            if read.complete and read.records is not None:
+                read.gone = confirm_gone(client, sheet, read, tree)
     s = client.stats
     log(f'calls {s["calls"]}, retries {s["retries"]}, waits {s["waits"]} ({s["seconds_waited"]}s)'
         + (f', left today {client.day_left}' if client.day_left is not None else ''))
-    if all(r.records is None for r in reads):
-        raise sl.SyncError('Xero refused every collection; nothing was written')
+    # Whatever comes of the write, the next run asks Xero again.
+    keep.clear()
     _commit, report = mirror.write_mirror(a.repo, a.branch, reads, keep.started, 'sync: mirror of Xero',
                                           mirror.read_layout(os.path.join(HERE, 'layout.toml'), manifest.sheets),
                                           layout, a.remove, a.dry_run)
-    keep.clear()
     print('\n'.join(report))
-    return 0
+    lost = [r.sheet for r in reads if r.records is None and 'read_through' in state.get(r.sheet, {})]
+    if lost:
+        log(f'xero: LOST ACCESS to {", ".join(lost)}; the records read before are kept as they were')
+    return 5 if lost else 0
 
 
 def cmd_validate(a):
+    if not sl.rev(a.repo, f'refs/heads/{a.branch}'):
+        raise sl.SyncError(f'no branch {a.branch} in the mirror', 2)
     keys = {s['name']: s['key'] for s in sl.load_manifest(HERE).sheets.values()}
     lines, good = mirror.validate_mirror(a.repo, a.branch, {**keys, mirror.STATE_SHEET: 'sheet'})
     print('\n'.join(lines))

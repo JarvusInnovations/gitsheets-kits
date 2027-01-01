@@ -175,7 +175,7 @@ def date_part(value, part):
     return year if part == 'year' else month
 
 
-def _add_fields(record, fields, sheet):
+def _add_fields(record, fields, sheet, key):
     for name, source in fields.items():
         where, part = source.split(':')
         value = record
@@ -183,7 +183,10 @@ def _add_fields(record, fields, sheet):
             value = value.get(step) if isinstance(value, dict) else None
         if name in record:
             raise SyncError(f'layout: {sheet} already has a field {name}')
-        record = {**record, name: date_part(value, part)}
+        try:
+            record = {**record, name: date_part(value, part)}
+        except (SyncError, OverflowError):
+            raise SyncError(f'{sheet}: record {record.get(key)} has no readable date in {where}, which its path needs; nothing was written')
     return record
 
 
@@ -200,6 +203,7 @@ class Read:
     complete: bool = True
     http_status: int | None = None
     reason: str | None = None
+    gone: list = dataclasses.field(default_factory=list)  # ids the vendor is known not to have any more
 
 
 def read_state(repo, branch):
@@ -212,6 +216,8 @@ def _by_key(records, key, sheet):
     for r in records:
         if r.get(key) in (None, ''):
             raise SyncError(f'{sheet}: a record has no {key}; nothing was written')
+        if str(r[key]) in out:
+            raise SyncError(f'{sheet}: {r[key]} came twice in one pull; nothing was written')
         out[str(r[key])] = r
     return out
 
@@ -224,7 +230,7 @@ def write_mirror(repo, branch, reads, started, subject, default, layout=None, re
     layout: {sheet: Filing}, the whole layout, given to file the mirror anew;
     None keeps the layout the mirror has. In both, a sheet not named is filed
     by the vendor's id alone.
-    remove: take out records a complete read did not return."""
+    remove: take out records a complete read did not return and lists as gone."""
     ref = f'refs/heads/{branch}'
     tip = sl.rev(repo, ref)
     if not tip:
@@ -234,7 +240,7 @@ def write_mirror(repo, branch, reads, started, subject, default, layout=None, re
     if tree.sheet_config(STATE_SHEET) is None:
         raise SyncError(f'{branch} has no {STATE_SHEET} sheet; start the mirror with init-mirror')
     before = {r['sheet']: r for r in tree.sheet(STATE_SHEET)}
-    files, upserts, expected, old_paths, state, report, body = {}, {}, {}, {}, {}, [], []
+    files, upserts, expected, old_paths, rows, state, report = {}, {}, {}, {}, {}, {}, []
     keys = {r.sheet: r.key for r in reads}
     for r in reads:
         prior = before.get(r.sheet, {})
@@ -246,7 +252,7 @@ def write_mirror(repo, branch, reads, started, subject, default, layout=None, re
             filing = (default if layout is None else layout).get(r.sheet, Filing(default_path(r.key)))
         refile = cfg is not None and filing != old
         rules = collections.Counter()
-        incoming = _by_key([_add_fields(mirror_value(x, rules), filing.fields, r.sheet) for x in r.records or []], r.key, r.sheet)
+        incoming = _by_key([_add_fields(mirror_value(x, rules), filing.fields, r.sheet, r.key) for x in r.records or []], r.key, r.sheet)
         now = {'sheet': r.sheet, 'resource': r.resource, 'status': 'refused' if r.records is None else 'ok',
                'records': prior.get('records', 0)}
         if filing.fields and (cfg or r.records is not None):
@@ -264,42 +270,36 @@ def write_mirror(repo, branch, reads, started, subject, default, layout=None, re
                 if k in held:
                     raise SyncError(f'{r.sheet}: {k} is at two paths in the mirror; nothing was written')
                 if refile:
-                    rec = _add_fields({f: v for f, v in rec.items() if f not in old.fields}, filing.fields, r.sheet)
+                    rec = _add_fields({f: v for f, v in rec.items() if f not in old.fields}, filing.fields, r.sheet, r.key)
                 held[k] = (p, rec)
         changed = [k for k, rec in incoming.items() if k not in held or not same_record(held[k][1], rec)]
-        added = sum(1 for k in changed if k not in held)
-        gone = sorted(set(held) - set(incoming)) if r.complete and r.records is not None else []
-        if gone and remove and not incoming:
-            raise SyncError(f'{r.sheet}: the API returned no records at all; nothing was removed or written')
-        merged = {k: rec for k, (_p, rec) in held.items() if not (remove and k in gone)}
+        missing = set(held) - set(incoming) if r.complete and r.records is not None else set()
+        gone = missing & set(r.gone) if remove else set()
+        merged = {k: rec for k, (_p, rec) in held.items() if k not in gone}
         merged.update({k: incoming[k] for k in changed})
         if merged or held:
             now['records'] = len(merged)
-        line = f'{r.sheet}: read {len(incoming)}, added {added}, changed {len(changed) - added}'
-        if gone:
-            line += f', no longer returned {len(gone)} ({"removed" if remove else "kept; --remove takes them out"})'
+        note = '' if r.complete else ' (changes only)'
+        if missing:
+            note += f', no longer returned {len(missing)} ({len(gone)} removed, {len(missing) - len(gone)} kept)'
         if refile:
-            line += ', filed under a new path'
-        if r.records is not None:
-            report.append(line + ('' if r.complete else ' (changes only)'))
+            note += ', filed by a new layout'
+        rows[r.sheet] = _Row(len(incoming), {k for k in changed if k not in held}, {k for k in changed if k in held}, set(), note)
+        report.append(rows[r.sheet])
         report += [f'  {field}: {n}' for field, n in sorted(rules.items()) if 'null' not in field]
-        if cfg and not (changed or refile or (gone and remove)):
+        if cfg and not (changed or refile or gone):
             continue
         files[f'.gitsheets/{r.sheet}.toml'] = _config(r.sheet, filing.path, list(merged.values()))
-        leave = held if refile else [k for k in [*changed, *(gone if remove else [])] if k in held]
+        leave = held if refile else [k for k in [*changed, *gone] if k in held]
         files.update({held[k][0]: None for k in leave})
         upserts[r.sheet] = list(merged.values()) if refile else [incoming[k] for k in changed]
         expected[r.sheet] = merged
-        if not refile:
-            old_paths[r.sheet] = {k: held[k][0] for k in changed if k in held}
-        body.append(line)
+        old_paths[r.sheet] = {k: held[k][0] for k in (held if refile else changed) if k in held and k in merged}
     strip = ('read_through',)
     same = all({k: v for k, v in before.get(s, {}).items() if k not in strip} == now for s, now in state.items())
     if not files and same:
         _verify(tree, {}, keys)
-        return None, report + [UNIQUE, 'nothing changed']
-    if dry_run:
-        return None, report + ['dry run: nothing was written']
+        return None, _lines(rows, report) + [UNIQUE, 'nothing changed']
     for s, now in state.items():
         if now['status'] == 'ok':
             now['read_through'] = started
@@ -313,17 +313,40 @@ def write_mirror(repo, branch, reads, started, subject, default, layout=None, re
         sl.upsert(repo, stage, STATE_SHEET, list(state.values()), 'staged')
         new = sl.rev(repo, f'refs/heads/{stage}', 'tree')
     paths = _verify(sl.Tree(repo, new), expected, keys)
-    report.append(UNIQUE)
     for sheet, old in old_paths.items():
-        n = sum(1 for k, p in old.items() if paths[sheet][k] != p)
-        if n:
-            body.append(f'{sheet}: MOVED {n} to another path; a reference to the old path no longer finds them')
-            report.append(body[-1])
+        rows[sheet].moved = {k for k, p in old.items() if paths[sheet][k] != p}
+    report = _lines(rows, report) + [_total(rows), UNIQUE]
+    if dry_run:
+        return None, report + ['dry run: nothing was written']
     refused = [f'{s}: refused, HTTP {n["http_status"]}' for s, n in state.items() if n['status'] == 'refused']
-    message = '\n'.join([subject, '', *(body or ['No record changed.']), *refused, ''])
+    message = '\n'.join([subject, '', _total(rows), '', *(rows[s].text(s) for s in upserts), *refused, ''])
     commit = sl.commit_tree(repo, new, [tip], message)
     sl.move_branch(repo, branch, commit, tip)
     return commit, report + [f'{branch} at {commit}']
+
+
+@dataclasses.dataclass
+class _Row:
+    """What a sync did to one sheet. A record that moved is not also counted as changed."""
+    read: int
+    added: set
+    updated: set
+    moved: set
+    note: str
+
+    def text(self, sheet):
+        return f'{sheet}: read {self.read}, added {len(self.added)}, changed {len(self.updated - self.moved)}, ' \
+               f'moved {len(self.moved)}{self.note}'
+
+
+def _lines(rows, report):
+    names = {id(row): sheet for sheet, row in rows.items()}
+    return [x if isinstance(x, str) else x.text(names[id(x)]) for x in report]
+
+
+def _total(rows):
+    added, moved = (sum(len(getattr(r, f)) for r in rows.values()) for f in ('added', 'moved'))
+    return f'total: {added} added, {sum(len(r.updated - r.moved) for r in rows.values())} changed, {moved} moved'
 
 
 def _verify(tree, expected, keys):

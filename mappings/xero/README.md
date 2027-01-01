@@ -47,12 +47,14 @@ mostly what changed. Options after `--`:
 | --- | --- |
 | `--full` | Reads every record again. Worth doing now and then: Xero changes some fields, such as a contact's balance, without marking the record as changed. |
 | `--since <time>` | Asks for changes since an earlier time than the mirror's own. |
-| `--remove` | Takes out records that a list read whole no longer returns. With `--full` it covers every sheet. Without it they are counted and stay. |
+| `--remove` | Takes out records that a list read whole no longer returns. Each is first asked for by its id, one call each, and stays unless Xero answers 404. With `--full` it covers every sheet. Without it they are counted and stay. |
 | `--layout <file>` | Files the sheets anew (below). |
 | `--dry-run` | Reads and reports, writes nothing. |
 
 **When Xero refuses a collection**, the run goes on, prints `REFUSED` and records it in the
-`sync-collections` sheet, with the HTTP status. The next run asks again.
+`sync-collections` sheet, with the HTTP status. The next run asks again. If
+the mirror has read that collection before, the run also ends with exit code 5, so a scheduled
+job notices, and does so until the access is back.
 
 **When a run stops**, run it again with the same options: the collections it had finished are
 not asked for again. Xero allows 60 calls a minute and 1,000 or 5,000 a day per organisation,
@@ -73,16 +75,29 @@ files. `HasAttachments` says a record has some, and the `files` sheet lists the 
 
 ## Laying out the mirror
 
-A record's path is what other records refer to it by, so it should be made only of facts that
-can never change. Xero sends few. Of its transactions, only bank transfers and journals carry
-the time Xero created them (`CreatedDateUTC`), and the module files those by year and month of
-it. Accounts, branding themes and library files carry one too, but are lists, filed by id.
+Transactions are filed by the year and month of their own date, then Xero's id, such as
+`invoices/2026/03/<InvoiceID>.toml`. Lists are filed by the id alone, such as
+`contacts/<ContactID>.toml`.
 
-**Invoices, bills, credit notes, quotes, purchase orders, payments, batch payments, prepayments,
-overpayments, bank transactions and manual journals carry no creation time.** They have the
-document's `Date`, which people can edit, and `UpdatedDateUTC`, which every edit changes. So
-they are filed by Xero's id alone. The time a sync first saw a record is not used, because a
-mirror pulled again from scratch would give another answer.
+| Sheets | Filed by |
+| --- | --- |
+| `invoices` (bills too), `credit-notes`, `quotes`, `purchase-orders`, `payments`, `batch-payments`, `prepayments`, `overpayments`, `bank-transactions`, `bank-transfers`, `manual-journals`, `receipts` | `Date` |
+| `journals` | `JournalDate` |
+| Every other sheet, `repeating-invoices`, `expense-claims` and `linked-transactions` among them | the id alone |
+
+The year and month are stored on the record as `date_year` and `date_month`, which are not
+Xero's own fields.
+
+- **An edited date moves the record.** The next sync takes the old file away and writes the new
+  one in the same commit, and counts it under `moved`, apart from `added` and `changed`. The path
+  is what other records refer to it by, so a reference to the old path has to follow.
+- **A record without a date** is filed under `none/none/`. Xero can send one, for example an
+  invoice nobody finished.
+- **A date that makes no sense is filed as it says.** You may meet one, such as a payment
+  dated in the year 2999. One that is not a date at all stops the sync, which names the sheet and
+  the record, because filing it anywhere would be a guess.
+- **After every sync** the module checks that no id is at two paths in its sheet. If one is, the
+  sync fails and writes nothing.
 
 To file a sheet differently, write a layout file and give it with `--layout`:
 
@@ -92,16 +107,14 @@ path = "${{ BankAccount.AccountID }}/${{ date_year }}/${{ date_month }}/${{ Bank
 fields = { date_year = "Date:year", date_month = "Date:month" }
 ```
 
-- `path` is a gitsheets path template. It may use any field every record of the sheet has.
+- `path` is a gitsheets path template. What it gives is the record's key: a reference to the
+  record names it with the partition, as in `2026/03/<InvoiceID>`. It may use any field every record of the sheet has.
 - `fields` adds fields to each record: the year or the month, in UTC, of a date field. A record
-  without the date gets `none`.
+  without the date gets `none`. An account in the path, as here, splits a very large sheet.
 - The file is the whole layout: a sheet it does not name is filed by id alone. Start from
   [layout.toml](layout.toml).
-- The mirror remembers it, so later runs need no `--layout`.
-
-Filing by document date suits an organisation whose books are closed for good. In one still in
-use, an edited date moves the record, and references to its old path break; the run says how
-many moved.
+- The mirror remembers it, so later runs need no `--layout`. For the same reason a mirror that
+  exists keeps its old layout, also when the module's own changes, until one run with `--layout`.
 
 ## Files
 

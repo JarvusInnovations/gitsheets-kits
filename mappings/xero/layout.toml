@@ -1,12 +1,57 @@
-# Where each record is filed, for a new mirror. The path is the key other
-# records refer to, so it is made only of facts that cannot change. A sheet not
-# named here is filed by Xero's id alone: lists, and the many sheets Xero gives
-# no creation time for (README.md, *Laying out the mirror*).
+# Where each record is filed, for a new mirror. Transactions are filed by the
+# year and month of their own date, then Xero's id; a date edited in Xero moves
+# the record. A sheet not named here is filed by the id alone: the lists, and
+# the few transactions Xero gives no date of their own (README.md, *Laying out
+# the mirror*).
+
+[sheets.invoices]
+path = "${{ date_year }}/${{ date_month }}/${{ InvoiceID }}"
+fields = { date_year = "Date:year", date_month = "Date:month" }
+
+[sheets.credit-notes]
+path = "${{ date_year }}/${{ date_month }}/${{ CreditNoteID }}"
+fields = { date_year = "Date:year", date_month = "Date:month" }
+
+[sheets.quotes]
+path = "${{ date_year }}/${{ date_month }}/${{ QuoteID }}"
+fields = { date_year = "Date:year", date_month = "Date:month" }
+
+[sheets.purchase-orders]
+path = "${{ date_year }}/${{ date_month }}/${{ PurchaseOrderID }}"
+fields = { date_year = "Date:year", date_month = "Date:month" }
+
+[sheets.payments]
+path = "${{ date_year }}/${{ date_month }}/${{ PaymentID }}"
+fields = { date_year = "Date:year", date_month = "Date:month" }
+
+[sheets.batch-payments]
+path = "${{ date_year }}/${{ date_month }}/${{ BatchPaymentID }}"
+fields = { date_year = "Date:year", date_month = "Date:month" }
+
+[sheets.prepayments]
+path = "${{ date_year }}/${{ date_month }}/${{ PrepaymentID }}"
+fields = { date_year = "Date:year", date_month = "Date:month" }
+
+[sheets.overpayments]
+path = "${{ date_year }}/${{ date_month }}/${{ OverpaymentID }}"
+fields = { date_year = "Date:year", date_month = "Date:month" }
+
+[sheets.bank-transactions]
+path = "${{ date_year }}/${{ date_month }}/${{ BankTransactionID }}"
+fields = { date_year = "Date:year", date_month = "Date:month" }
 
 [sheets.bank-transfers]
-path = "${{ created_year }}/${{ created_month }}/${{ BankTransferID }}"
-fields = { created_year = "CreatedDateUTC:year", created_month = "CreatedDateUTC:month" }
+path = "${{ date_year }}/${{ date_month }}/${{ BankTransferID }}"
+fields = { date_year = "Date:year", date_month = "Date:month" }
+
+[sheets.manual-journals]
+path = "${{ date_year }}/${{ date_month }}/${{ ManualJournalID }}"
+fields = { date_year = "Date:year", date_month = "Date:month" }
+
+[sheets.receipts]
+path = "${{ date_year }}/${{ date_month }}/${{ ReceiptID }}"
+fields = { date_year = "Date:year", date_month = "Date:month" }
 
 [sheets.journals]
-path = "${{ created_year }}/${{ created_month }}/${{ JournalID }}"
-fields = { created_year = "CreatedDateUTC:year", created_month = "CreatedDateUTC:month" }
+path = "${{ date_year }}/${{ date_month }}/${{ JournalID }}"
+fields = { date_year = "JournalDate:year", date_month = "JournalDate:month" }

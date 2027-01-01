@@ -126,7 +126,8 @@ module uses it.
 - **Transactions are filed by date, lists by id,** in the layouts a module ships: a transaction
   at the year, then the month, of its own effective date, then the vendor's id; a list, such as
   contacts or accounts, at the id alone. A record with no date goes under `none/none`. A date is
-  taken as the vendor gives it, however unlikely.
+  taken as the vendor gives it, however unlikely. One that cannot be read stops the run, which
+  names the sheet and the record.
 - **The path is the key.** A reference from gitsheets to a mirror record is its path in the sheet,
   with the partition, as in `2026/03/<id>`.
 - **An edited date moves the record.** The old file goes and the new one is written in the same
