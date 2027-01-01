@@ -1,35 +1,12 @@
 # Payments and rates
 
-What must be true of the ledger's payment records, of the rate contracts a ledger prices time with, of how a project says it is billed, and of how Harvest's payment, rate, cost-rate and project records map into them. The README describes the kits for people adopting them; this file is the contract the implementation is checked against.
+Where a payment is recorded, and what must be true of the rate contracts a ledger prices time with, of how a project says it is billed, and of how Harvest's rate, cost-rate and project records map into them. The README describes the kits for people adopting them; this file is the contract the implementation is checked against.
 
-## Payment: `gitsheets.io/ledger/payment/v1`
+## Payments
 
-A payment is money received against one invoice (or, on a credit note, paid back). It is the ledger transaction the invoice contract refers to when it says paid is derived, never stored.
+There is no payment contract and no payments sheet. A payment will be recorded as a line on a transaction that settles the invoice, once the kit has a transaction contract. It does not have one yet.
 
-| Field | Required | What it is |
-| --- | --- | --- |
-| `id` | yes | Stable key, never renamed. |
-| `invoice` | yes | The `id` of the ledger invoice record (`gitsheets.io/ledger/invoice/v1`) the payment applies to. |
-| `amount` | yes | Integer minor units of `currency`, as on the invoice: `125000` is 1,250.00. Positive for money received. Negative for money paid back on a credit note. Zero is allowed, because imported histories contain zero payments. |
-| `currency` | yes | ISO 4217 code in capitals. Must equal the invoice's `currency`. |
-| `paid_on` | yes | The day the money was received, `YYYY-MM-DD`. |
-| `recorded_at` | yes | When the payment was recorded, RFC 3339 with offset. |
-| `method` | no | How it was paid, in the payer's or processor's words (check, ACH, card, a gateway's name). |
-| `reference` | no | The processor's transaction id, a check number, or another outside reference. |
-| `notes` | no | Text for people. |
-| `origin` | no | `<system>:<id>`, as on every other record. |
-
-Money follows the invoice contract exactly: integer minor units and a three-letter currency, with no decimals and no second convention.
-
-**Rules a tool enforces** (`tools/check_payments.py`), beyond the schema:
-
-1. The invoice a payment names exists.
-2. The payment's currency equals the invoice's currency.
-3. No payment applies to a `draft` or `void` invoice.
-
-**Settlement is derived.** For an invoice that is `sent`, *paid* is the sum of its payments' amounts and *balance* is `total` less *paid*. The invoice is **settled** when the balance is zero, **outstanding** when the balance has the same sign as `total`, and **overpaid** when it has the opposite sign. An invoice with total zero and no payments is settled. These states are computed, never stored.
-
-**Not modelled:** a payment split across several invoices (record one payment per invoice), processor fees, exchange between currencies, and write-offs. Writing off what is left of an invoice is not a payment. A write-off would be a credit note or a journal entry. A contract for journal entries does not exist yet.
+Until then, whether an invoice imported from Harvest is paid is read from the Harvest mirror: the invoice's `state` and `due_amount` there, and its `invoice-payments` records. The mapping brings in none of those payments. An invoice record never stores a paid state of its own.
 
 ## Rates
 
@@ -156,24 +133,11 @@ It also counts the billed entries by where their rate resolves from: an invoice 
 | `project-task-assignments` | `harvestapp.com/harvest/project-task-assignment/v1` | `GET /v2/projects/{id}/task_assignments`, written by a full export |
 | `project-user-assignments` | `harvestapp.com/harvest/project-user-assignment/v1` | `GET /v2/projects/{id}/user_assignments`, written by a full export |
 
-They are thin, like the other eight. A payment requires `id`, `invoice_id`, `amount`, `paid_at`, `paid_date`, `created_at` and `updated_at`. A cost rate requires `id`, `user_id`, `amount`, `created_at` and `updated_at`. `start_date` and `end_date` are optional. The company record requires only `currency`. The invoice contract gains `due_amount`, required, because the vendor always sends it and the payment check reads it. A task assignment requires `id`, `project_id`, `task_id`, `is_active`, `created_at` and `updated_at`, with `hourly_rate` optional; a user assignment requires the same with `user_id` in place of `task_id`, and `use_default_rates`. The project contract types `budget_by`, `budget`, `cost_budget`, `budget_is_monthly`, `fee` and `hourly_rate`, and the user contract `default_hourly_rate`, all optional.
+They are thin, like the other eight. A payment requires `id`, `invoice_id`, `amount`, `paid_at`, `paid_date`, `created_at` and `updated_at`. A cost rate requires `id`, `user_id`, `amount`, `created_at` and `updated_at`. `start_date` and `end_date` are optional. The company record requires only `currency`. The invoice contract gains `due_amount`, required, because the vendor always sends it and it says what is still owed. A task assignment requires `id`, `project_id`, `task_id`, `is_active`, `created_at` and `updated_at`, with `hourly_rate` optional; a user assignment requires the same with `user_id` in place of `task_id`, and `use_default_rates`. The project contract types `budget_by`, `budget`, `cost_budget`, `budget_is_monthly`, `fee` and `hourly_rate`, and the user contract `default_hourly_rate`, all optional.
 
 ### Payments
 
-| Harvest | Payment |
-| --- | --- |
-| `id` | `id` = `harvest-<id>`; `origin` = `harvest:invoices/<invoice_id>/payments/<id>` |
-| `invoice_id` | `invoice`: that invoice's ledger id |
-| `amount` | `amount`, in cents |
-| the invoice's `currency` | `currency` |
-| `paid_date` | `paid_on` |
-| `created_at` | `recorded_at` |
-| `payment_gateway_name` | `method`, when present |
-| `transaction_id` | `reference`, when present |
-| `notes` | `notes`, when present |
-| `paid_at`, `recorded_by`, `recorded_by_email`, `payment_gateway_id`, `updated_at` | `x_harvest` |
-
-A payment whose invoice did not map (an invoice with no lines) is not mapped. The mapping counts it.
+The mirror holds them, in `invoice-payments`. They are validated there and not mapped (above, *Payments*).
 
 ### Cost rates
 
@@ -242,6 +206,4 @@ Per-person, per-task and task-fee budgets do not fit the kit's budget, so they s
 - **Rates by role.** Roles carry no rates.
 - **The cost rate's currency.** Harvest's cost rates carry none. They are in the account's currency.
 - **Whether a stamped cost rate was ever corrected.** Each entry stamps the cost rate when it is saved. The dated history can be edited afterwards, so the two can disagree. The mapping counts how often they do.
-- **How a payment was made.** Harvest records a gateway only for online payments, so `method` is usually absent.
-- **Write-offs.** A Harvest invoice that is `closed` with money still due was written off. The ledger keeps it as sent and outstanding: no record says it was written off.
-- **Who recorded a payment, as a person record.** Harvest gives a name and an email, not a user id. They stay in `x_harvest`.
+- **Write-offs.** A Harvest invoice that is `closed` with money still due was written off. The ledger keeps it as sent: no record says it was written off.
