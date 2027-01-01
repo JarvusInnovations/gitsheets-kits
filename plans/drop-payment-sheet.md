@@ -1,9 +1,10 @@
 ---
-status: in-progress
+status: done
 depends: [sync-state-files]
 specs:
   - specs/payments-and-rates.md
   - specs/sync-modules.md
+pr: 17
 ---
 
 # Plan: no payment contract, and no payments sheet
@@ -33,11 +34,11 @@ Out: the transaction contract itself; any change to the Harvest mirror, which ke
 
 ## Validation
 
-- [ ] The rendered contracts are what `tools/build-contracts.py` gives, with no payment contract
-- [ ] The Harvest mapping writes no payments, and its other sheets are byte for byte as before
-- [ ] The mirror's `invoice-payments` still sync and validate
-- [ ] A workspace that has payments from an earlier version reconciles and passes `check`, with those records untouched
-- [ ] All checks pass locally and in CI
+- [x] The rendered contracts are what `tools/build-contracts.py` gives, with no payment contract
+- [x] The Harvest mapping writes no payments, and its other sheets are byte for byte as before
+- [x] The mirror's `invoice-payments` still sync and validate
+- [x] A workspace that has payments from an earlier version reconciles and passes `check`, with those records untouched
+- [x] All checks pass locally and in CI
 
 ## Risks / unknowns
 
@@ -46,6 +47,10 @@ Out: the transaction contract itself; any change to the Harvest mirror, which ke
 
 ## Notes
 
+- CI passed on the commit before this closeout.
+- The mapping was compared on the fixture, before and after. The workspace with payments was an invented one made with the earlier version, checked by hand; no test in the repository holds it.
+- No field of a mapped invoice came from a payment record.
+
 ## Follow-ups
 
-- The transaction contract, with a line that settles an invoice, is separate work.
+- Deferred: the transaction contract, with a line that settles an invoice, is separate work.
