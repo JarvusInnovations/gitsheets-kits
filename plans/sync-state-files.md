@@ -1,9 +1,10 @@
 ---
-status: in-progress
+status: done
 depends: [sync-modules, safe-reimport]
 specs:
   - specs/sync-modules.md
   - specs/principles.md
+pr: 16
 ---
 
 # Plan: the kit's sync state beside gitsheets' source declarations
@@ -43,7 +44,7 @@ outside `.gitsheets/`.
 - [x] A workspace with the older file: `status` and `check` read it, gitsheets refuses it, one reconcile moves it with the state unchanged and no record touched, and the next does nothing
 - [x] A mirror commit outside the declared ref, and one behind where the source stands, are refused
 - [x] The rollups are fresh after a reconcile that writes a declaration
-- [ ] All checks pass locally and in CI
+- [x] All checks pass locally and in CI
 
 ## Risks / unknowns
 
@@ -57,6 +58,9 @@ outside `.gitsheets/`.
   would then be skipped without a word.
 - gitsheets 2.22 still lets records be written beside a file in the older form. It refuses only
   the commands that read sources.
+
+- CI (gitsheets and gitsheets-axi `^2.22`) passed on the commit before this closeout.
+- `mappings/harvest/tests/test_import.sh` compares a sorted list of paths, so it needs `LC_ALL=C` where the locale sorts `/` and `.` another way. It did before this change too.
 
 ## Follow-ups
 
