@@ -4,7 +4,7 @@
 # reference-checked (gitsheets 2.17+), and the rollups are computed:
 #
 #   <out-dir>/repo     the timesheet: people (with their cost rates), clients, projects, tasks, rates, time-entries
-#   <out-dir>/ledger   the ledger: customers, invoices, payments
+#   <out-dir>/ledger   the ledger: customers, invoices
 #
 #   mappings/harvest/load.sh <out-dir> [--pdfs <mirror-repo> [--branch <name>]]
 #   SHEETS_CLI="npx -y -p gitsheets@latest gitsheets" mappings/harvest/load.sh <out-dir>
@@ -51,7 +51,7 @@ load() {  # load <repo> <example> <sheet>...
 }
 
 load "$out/repo" timesheet people clients projects tasks rates time-entries
-load "$out/ledger" ledger customers invoices payments
+load "$out/ledger" ledger customers invoices
 
 if [ -n "$pdfs" ]; then
   cd "$out/ledger"

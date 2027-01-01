@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Author the contract documents (Timesheet v1, Rate v1, Invoice, Payment and Customer v1) as interchange JSON.
+"""Author the contract documents (Timesheet v1, Rate v1, Invoice and Customer v1) as interchange JSON.
 
 Run: python3 -I tools/build-contracts.py <outdir>   (or tools/vendor-contracts.sh)
 Each document is then adopted with `gitsheets contracts adopt`, which renders
@@ -460,40 +460,11 @@ customer = doc(
     host=LEDGER,
 )
 
-payment = doc(
-    'payment', 'Payment',
-    ('Money received against one invoice, or paid back on a credit note: the ledger transaction that settles an '
-     'invoice (gitsheets.io/ledger/invoice/v1). Whether an invoice is paid is derived from its payments, never stored '
-     'on it: for a sent invoice, paid is the sum of its payments\' amounts and the balance is its total less paid; it '
-     'is settled when the balance is zero, outstanding when the balance has the same sign as the total, and overpaid '
-     'when it has the opposite sign. Rules a tool enforces, beyond this schema: the invoice exists; the payment\'s '
-     'currency equals the invoice\'s; no payment applies to a draft or void invoice. A payment split across several '
-     'invoices is one payment record per invoice. A write-off is not a payment.' + EXT),
-    ['id', 'invoice', 'amount', 'currency', 'paid_on', 'recorded_at'],
-    {
-        'id': key('Stable identifier, never renamed.'),
-        'invoice': key('The invoice this payment applies to: the id of an invoice record.'),
-        'amount': minor('The amount paid. Positive for money received; negative for money paid back on a credit note; '
-                        'zero is allowed, as imported histories contain it.'),
-        'currency': currency(),
-        'paid_on': date('The day the money was received (or paid back), YYYY-MM-DD.'),
-        'recorded_at': {'type': 'string', 'format': 'date-time',
-                        'description': 'When the payment was recorded, RFC 3339 with offset.'},
-        'method': {'type': 'string', 'minLength': 1,
-                   'description': "How it was paid, in the payer's or processor's words: check, ACH, card, a gateway's name. Optional."},
-        'reference': {'type': 'string', 'minLength': 1,
-                      'description': "An outside reference for the payment: the processor's transaction id, a check number. Optional."},
-        'notes': {'type': 'string', 'description': 'Text for people.'},
-        'origin': origin(),
-    },
-    host=LEDGER,
-)
-
 out = sys.argv[1]
 os.makedirs(out, exist_ok=True)
 for n, d in [('time-entry', time_entry), ('person', person), ('client', client), ('project', project),
              ('task', task), ('done-through', done_through), ('rate', rate), ('invoice', invoice),
-             ('time-entry-billing', time_entry_billing), ('payment', payment), ('customer', customer)]:
+             ('time-entry-billing', time_entry_billing), ('customer', customer)]:
     with open(os.path.join(out, f'{n}.v1.json'), 'w') as fh:
         json.dump(d, fh, indent=2, sort_keys=True)
         fh.write('\n')

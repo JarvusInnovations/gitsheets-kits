@@ -118,7 +118,7 @@ python3 -I "$kit/mappings/harvest/harvest_to_timesheet.py" "$mirror" "$work/load
 "$kit/mappings/harvest/load.sh" "$work/loaded" > /dev/null
 same=1
 for pair in repo:people repo:clients repo:projects repo:tasks repo:rates repo:time-entries \
-            ledger:customers ledger:invoices ledger:payments; do
+            ledger:customers ledger:invoices; do
   r=${pair%%:*} s=${pair#*:}
   [ "$(git -C "$work/loaded/$r" ls-tree -r HEAD -- "$s/")" = "$(git -C "$ws" ls-tree -r data -- "$s/")" ] \
     || { same=0; echo "  differs: $s"; }

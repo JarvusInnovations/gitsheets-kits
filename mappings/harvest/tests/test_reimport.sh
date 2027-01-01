@@ -15,12 +15,11 @@
 #    starts_on (since always), use_default_rates honoured
 # 7. re-import after a rate changed: a new rate from the export run's date,
 #    the old one kept
-# 1. (also) payments and cost rates: amounts in cents, the dated cost history
-#    on each person, the rate outcomes in report.json, check_payments and
-#    check_rates
+# 1. (also) cost rates: amounts in cents, the dated cost history on each
+#    person, the rate outcomes in report.json, check_rates; payments are not
+#    mapped
 # 2. the invoice back-test: the mapped invoice and the credit note equal
-#    Harvest's to the cent; every invoice's payments equal what Harvest says
-#    was paid, and a missing payment is counted by kind
+#    Harvest's to the cent
 # 3. mapping twice gives byte-identical output
 # 4. --negative-hours refuse leaves negative entries out and lists them
 # 5. a mirror that does not validate is refused, and nothing is written;
@@ -85,13 +84,7 @@ cu="$work/a/ledger/customers/acme-corporation.toml"
 check "one customer per client, same key, with active and currency; the client names no customer" "grep -qx 'active = true' '$cu' && grep -qx 'currency = \"USD\"' '$cu' && grep -qx 'origin = \"harvest:clients/1\"' '$cu' && ! grep -q '^customer' '$work/a/repo/clients/acme-corporation.toml'"
 check "Harvest's free-text address kept in x_harvest, not parsed into billing_address" "grep -A3 '^\[x_harvest\]' '$cu' | grep -q 'Example Street' && ! grep -q billing_address '$cu'"
 check "the imported ledger and timesheet pass check_billing" "python3 -I '$here/../../../tools/check_billing.py' '$work/a/repo' '$work/a/ledger' | tail -1 | grep -qx 'billing: ok'"
-pay="$work/a/ledger/payments"
-check "every payment of a mapped invoice mapped, on its ledger invoice" "[ \"\$(r '.output.payments')\" = 3 ] && [ -f '$pay/2026-014/harvest-8101.toml' ] && [ -f '$pay/2026-015/harvest-8103.toml' ]"
-check "payment amounts in cents, in the invoice's currency, paid_on and recorded_at" "grep -qx 'amount = 6875' '$pay/2026-014/harvest-8102.toml' && grep -qx 'currency = \"USD\"' '$pay/2026-014/harvest-8102.toml' && grep -qx 'paid_on = \"2026-04-20\"' '$pay/2026-014/harvest-8102.toml' && grep -qx 'recorded_at = \"2026-04-20T14:00:00Z\"' '$pay/2026-014/harvest-8102.toml'"
-check "gateway becomes method, transaction id becomes reference" "grep -qx 'method = \"Example Pay\"' '$pay/2026-014/harvest-8102.toml' && grep -qx 'reference = \"txn-example-0001\"' '$pay/2026-014/harvest-8102.toml'"
-check "money paid back on the credit note is negative" "grep -qx 'amount = -25000' '$pay/2026-015/harvest-8103.toml' && [ \"\$(r '.issues.payment_negative_amount')\" = 1 ]"
-check "who recorded it stays in x_harvest" "grep -q '^recorded_by = ' '$pay/2026-014/harvest-8101.toml' && ! grep -q '^recorded_by' '$work/a/ledger/.gitsheets/contracts/gitsheets.io/ledger/payment/v1.toml'"
-check "the imported ledger passes check_payments: both invoices settled" "python3 -I '$here/../../../tools/check_payments.py' '$work/a/ledger' | grep -qx 'sent invoices: 2: settled 2, outstanding 0, overpaid 0'"
+check "payments stay in the mirror: none mapped, none loaded" "[ \"\$(r '.output | has(\"payments\")')\" = false ] && [ ! -e '$work/a/payments.jsonl' ] && [ ! -e '$work/a/ledger/payments' ] && [ ! -e '$work/a/ledger/.gitsheets/payments.toml' ]"
 ppl="$work/a/repo/people"
 check "no cost-rates sheet: the history is on each person" "[ ! -e '$work/a/repo/cost-rates' ] && [ ! -e '$work/a/cost-rates.jsonl' ] && [ \"\$(grep -c '^\[\[cost_rates\]\]$' '$ppl/ana-lima.toml')\" = 2 ] && [ \"\$(grep -c '^\[\[cost_rates\]\]$' '$ppl/ben-okafor.toml')\" = 1 ]"
 check "cost rates keep Harvest's dated history" "grep -qx 'ends_on = \"2026-03-03\"' '$ppl/ana-lima.toml' && grep -qx 'starts_on = \"2026-03-04\"' '$ppl/ana-lima.toml' && ! grep -q '_on = ' '$ppl/ben-okafor.toml'"
@@ -106,14 +99,6 @@ echo "== 2. invoice back-test"
 out=$(python3 -I "$here/../backtest_invoices.py" "$work/a/repo" "$work/a/ledger" --mirror "$work/mirror" --all)
 check "both mapped invoices, the credit note too, equal Harvest's to the cent" "grep -q 'total matches to the cent: *2 (100%)' <<<\"\$out\" && grep -q 'with any mismatch: *0 (0%)' <<<\"\$out\" && grep -q 'credit notes matching to the cent: 1 of 1' <<<\"\$out\""
 check "the invoice drafted exactly from its time entries at their billed rates; the credit note not drafted" "grep -q 'exact total from time x rate: *1 (50%)' <<<\"\$out\" && grep -q 'billed entries with no known rate: 0' <<<\"\$out\" && grep -q 'credit notes (not drafted): *1 (50%)' <<<\"\$out\""
-
-check "payments: every invoice's paid amount agrees with Harvest's to the cent" "grep -q 'paid amount agrees to the cent: *2 (100%)' <<<\"\$out\" && grep -q '3 of 3 Harvest payments mapped' <<<\"\$out\""
-check "payments: Harvest's paid state is settled in the ledger" "grep -qx '    paid -> settled: 2' <<<\"\$out\""
-check "payments: the report names no invoice, payment or amount" "! grep -qE '2026-01[45]|harvest-81|8101|1068|6875' <<<\"\$out\""
-mv "$pay/2026-014/harvest-8102.toml" "$work/held.toml"
-out=$(python3 -I "$here/../backtest_invoices.py" "$work/a/repo" "$work/a/ledger" --mirror "$work/mirror")
-mv "$work/held.toml" "$pay/2026-014/harvest-8102.toml"
-check "a missing payment is counted as a disagreement, by kind" "grep -q 'disagrees:mapped payments short of what Harvest says was paid: 1' <<<\"\$out\" && grep -qx '    paid -> outstanding: 1' <<<\"\$out\" && grep -q 'payment_not_mapped:other: 1' <<<\"\$out\""
 
 echo "== 3. deterministic"
 python3 -I "$map" "$work/mirror" "$work/b" > /dev/null
