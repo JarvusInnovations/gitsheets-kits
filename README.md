@@ -17,6 +17,7 @@ There are two kits:
 | `timesheet/` | An example timesheet repository: settings, sample records, and monthly and yearly totals. |
 | `ledger/` | An example ledger repository holding its customers, one invoice drafted from the timesheet, and the two payments that settle it. |
 | `mappings/harvest/` | The Harvest sync module: keeping a mirror of Harvest's records up to date, validating it, the scripts that map it, and a back-test. |
+| `mappings/xero/` | The Xero sync module: a raw mirror of one Xero organisation, straight from its API. It maps nothing. |
 | `sync/` | The sync module interface: the manifest schema, the shared library and the runner that runs any module. |
 | `scripts/validate.sh` | Checks both examples with gitsheets, and shows that bad records are refused. |
 | `specs/`, `plans/` | What must be true of a contract and its mapping, and the record of each piece of work that built it. |
@@ -471,4 +472,4 @@ $ python3 -I sync/run.py check <workspace>
 
 **Mirrors live apart from human work.** A mirror is a line of commits only its module writes, conventionally on a branch `mirror/<vendor>` in the workspace's repository, and never merged into anything. The working branch (conventionally `data`) names each source in `.gitsheets/sources/<source>.toml` and pins the mirror commit it was last reconciled to. A *reconcile* commit brings the mapped records in and takes the mirror commit as an extra parent, with a `Reconciled: <source>=<commit>` trailer: the mirror's files never enter the working tree, but the history records which vendor state the working data came from, and the next reconcile finds what changed since by merge base. Records point at mirror records by source, sheet and key (`<source>:<sheet>:<key>`), never by path, and every mirror record a mapping consumes is claimed by exactly one working record or listed as skipped with a reason. `check` proves all of it from the working branch alone. Why: [0003](specs/decisions/0003-synced-data-on-mirror-commits-bound-by-lineage.md). The rules are in [specs/sync-modules.md](specs/sync-modules.md) and [specs/principles.md](specs/principles.md).
 
-The Harvest module is `mappings/harvest/`: see `mappings/harvest/README.md`, including how to move a workspace whose mirror is a repository of its own to a mirror in the workspace.
+The Harvest module is `mappings/harvest/`: see `mappings/harvest/README.md`, including how to move a workspace whose mirror is a repository of its own to a mirror in the workspace. The Xero module, which only mirrors, is `mappings/xero/`: see `mappings/xero/README.md`.

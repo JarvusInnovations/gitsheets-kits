@@ -89,4 +89,7 @@ touched.
 
 **A vendor's published schema is the mirror's schema.** Where the vendor publishes a schema for
 its records, the mirror's schemas are generated from it. Only where it publishes none are they
-written by hand, as thin contracts.
+written by hand, as thin contracts. Where the published schema does not describe every field the vendor
+really sends, a module that only mirrors may infer its schemas from its records. Such a schema
+describes the mirror and does not check the vendor, and the module's spec names what the
+published schema leaves out.

@@ -2,7 +2,7 @@
 
 What must be true of a sync module, the module that connects one outside system to a
 workspace; of its manifest; of the runner and shared library every module uses; and of the
-Harvest module, the first one. The rules for mirrors and references are in
+Harvest and Xero modules. The rules for mirrors and references are in
 [principles.md](principles.md), *Mirrors are dumb, and live apart from human work*. Why:
 [0003](decisions/0003-synced-data-on-mirror-commits-bound-by-lineage.md).
 
@@ -16,6 +16,10 @@ stay separate:
 2. **Validate.** Check the mirror against schemas for the vendor's shape.
 3. **Map.** Turn mirror records into kit records, which a reconcile brings onto the working
    branch.
+
+A module may also stop after the first two and only mirror. Its manifest then has no `map` and
+no map command; the runner refuses `map`, `reconcile` and `import` for it (exit 2), and its
+mirror is attached to a workspace with gitsheets' own reconcile.
 
 A `pull-push` module has a fourth step, **push**, which writes an approved set of changes back
 to the vendor (below, *Push*).
@@ -44,18 +48,18 @@ refused with exit 2.
 | `direction` | yes | Exactly `pull` or `pull-push`. |
 | `credentials` | no | The names of the environment variables holding its credentials, such as `["HARVEST_ACCESS_TOKEN"]`. Names only: upper-case letters, digits and `_`. Never values. The runner never reads them. |
 | `offline_stub` | no | The name of the environment variable that turns on the mirror step's offline stub mode. |
-| `commands.mirror`, `commands.validate`, `commands.map` | yes | Each an argument list. The first item is a path inside the module directory; the runner appends the arguments below. |
+| `commands.mirror`, `commands.validate`, `commands.map` | yes; `commands.map` exactly when there is a `map` | Each an argument list. The first item is a path inside the module directory; the runner appends the arguments below. |
 | `commands.push` | `pull-push` only | The push command. A `pull` module must not have one: the schema refuses it, and the runner refuses to push for a `pull` module. |
 | `mirror.mode` | yes | `incremental` (each run asks the vendor for what changed since a watermark) or `full-replace` (each run writes every record the vendor returns). |
-| `mirror.watermark_sheet` | `incremental` only | The mirror sheet holding one run record per run, the watermark. |
+| `mirror.watermark_sheet` | `incremental` only | The mirror sheet holding the watermark: one run record per run, or one record per collection (below, *Raw mirrors*). |
 | `mirror.sheet_configs` | yes | A folder in the module holding the mirror's `.gitsheets/` sheet configs, used to start a new mirror. |
 | `mirror.branch` | no | The branch the module conventionally pushes its mirror to, `mirror/<vendor>`. A convenience only. |
-| `mirror.schemas.source` | yes | `hand-written` (thin contracts, because the vendor publishes no schema) or `generated` (from the vendor's published schema). |
-| `mirror.schemas.contracts` | yes | The folder holding the mirror's contracts, relative to the module. |
+| `mirror.schemas.source` | yes | `hand-written` (thin contracts, because the vendor publishes no schema), `generated` (from the vendor's published schema) or `inferred` (from the mirror's own records, kept in each sheet's config; below, *Raw mirrors*). |
+| `mirror.schemas.contracts` | unless `inferred` | The folder holding the mirror's contracts, relative to the module. |
 | `mirror.schemas.generate` | `generated` only | The command that generates them from the vendor's schema. |
-| `mirror.sheets` | yes | One entry per mirror sheet: `name`, `contract`, `resource` (the vendor's resource path, with `{field}` for each parent id, such as `invoices/{invoice_id}/payments`), and `key` (the field holding the vendor's id, default `id`). |
-| `map.produces` | yes | The kit sheets the mapping writes, in load order, each with the `contract` that sheet implements and, optionally, `together`: lists of top-level fields that mean something only together (below, *Bringing records in*). |
-| `map.consumes` | yes | The mirror sheets the mapping consumes, each with `claimed_by`: the working sheets whose records claim its records (below, *Claimed exactly once*). |
+| `mirror.sheets` | yes | One entry per mirror sheet: `name`, `contract` (unless the schemas are `inferred`), `resource` (the vendor's resource path, with `{field}` for each parent id, such as `invoices/{invoice_id}/payments`), and `key` (the field holding the vendor's id, default `id`). |
+| `map.produces` | with `map` | The kit sheets the mapping writes, in load order, each with the `contract` that sheet implements and, optionally, `together`: lists of top-level fields that mean something only together (below, *Bringing records in*). |
+| `map.consumes` | with `map` | The mirror sheets the mapping consumes, each with `claimed_by`: the working sheets whose records claim its records (below, *Claimed exactly once*). |
 
 ## Calling convention
 
@@ -64,7 +68,7 @@ them. Every command prints counts and messages, never credentials.
 
 | Step | Called as | Writes | Exit |
 | --- | --- | --- | --- |
-| mirror | `<mirror> <repo> --branch <branch> [options]` | Only that branch of that repository. | 0 brought up to date (also when nothing changed); 1 failed, and no run record was written, so the next run covers the same window; 2 usage. |
+| mirror | `<mirror> <repo> --branch <branch> [options]` | Only that branch of that repository. | 0 brought up to date (also when nothing changed); 1 failed, and no run record was written, so the next run covers the same window; 2 usage; 5 brought up to date, but for a collection it has read before and the vendor now refuses. |
 | validate | `<validate> <repo> --branch <branch>` | Nothing. | 0 every record conforms; 1 some do not; 2 usage or tool error. |
 | map | `<map> <repo> <out-dir> --branch <ref> [--source <name>] [--existing <dir>] [--previous <commit>] [--unsettled <file>]` | Only `<out-dir>`. | 0 mapped; 1 refused (for example, the mirror does not validate), and nothing written; 2 usage. |
 | push | `<push> <workspace> --changes <file> --receipt <file> [--dry-run]` | The vendor, and the receipt. | 0 every change written; 1 failed, with the receipt listing what was written before the failure; 2 usage. |
@@ -87,6 +91,78 @@ the same thing, goes to `<out-dir>/conflicts.jsonl` instead of the sheet's file,
 written. `--unsettled` is a file of such references, one per line, still open from an earlier
 run: the mapping reports each again until the two sides agree.
 
+## Raw mirrors
+
+What `sync/mirror.py` holds for a module that mirrors a vendor's records as they come. The Xero
+module uses it.
+
+- **Straight from the API.** Records go from the API's answers into the branch. There is no
+  JSON export to convert first.
+- **One conversion rule.** A field whose value is null is left out, at any depth. A list that
+  holds a null, or values of more than one kind, and a whole number too large to keep exactly,
+  are kept as their JSON text. Everything else is kept as sent: nested objects stay nested, and
+  a date stays the text the vendor sent.
+- **One commit per sync,** its only parent the branch's tip, and none when nothing changed. So
+  the watermark moves only with a commit: a run that found nothing asks for the same window
+  again next time.
+- **Order inside a record is not a change.** A record that differs from the mirror's only in the
+  order of its lists is left as it is, because an API may list the same things in another order
+  each time.
+- **The state sheet,** `sync-collections`, holds one record per collection: whether it was read
+  or refused (with the HTTP status and the reason), how many records the mirror holds, the time
+  it was read through, and the fields its layout adds.
+- **A refusal is never silent.** It is printed, recorded in the state sheet and named in the
+  commit. The records mirrored before it stay. A run that is refused a collection the mirror has
+  read before exits 5, until the access is back. One never read exits 0.
+- **Schemas are inferred from the records:** the kinds seen, the fields every record has, and
+  no others. They are made again when a sheet changes, so a new field shows in the same commit
+  as the record that brought it. They describe and do not judge.
+- **The layout is a setting.** Where a sheet's records are filed is a path template in the
+  module's `layout.toml`, or in a file given with `--layout`; a sheet neither names is filed by
+  the vendor's id alone. A layout may add fields to a sheet, each the UTC year or month of a
+  date the vendor sent, and use them in the path. A record without that date gets `none`. The
+  mirror remembers its layout, so later runs need no option, and a new layout files the sheets
+  anew in one commit.
+- **Transactions are filed by date, lists by id,** in the layouts a module ships: a transaction
+  at the year, then the month, of its own effective date, then the vendor's id; a list, such as
+  contacts or accounts, at the id alone. A record with no date goes under `none/none`. A date is
+  taken as the vendor gives it, however unlikely. One that cannot be read stops the run, which
+  names the sheet and the record.
+- **The path is the key.** A reference from gitsheets to a mirror record is its path in the sheet,
+  with the partition, as in `2026/03/<id>`.
+- **An edited date moves the record.** The old file goes and the new one is written in the same
+  commit, and moves are counted apart from added and changed records, in the output and in the
+  commit message.
+- **An id is at one path in its sheet.** Every run checks it, over every sheet, and fails without
+  a commit when it does not hold. What was written is read back and compared in the same step.
+- **Records the vendor no longer returns** are counted when a list was read whole, and stay
+  until a run is told `--remove`. Even then the module takes out only those it knows the vendor
+  no longer has, so a list that was cut short removes nothing.
+- **An id that comes twice in one pull** stops the run before anything is written. Neither record
+  is taken over the other.
+- **A stopped run goes on.** Collections read whole are kept in the repository's git folder
+  until the run ends, and used by the next run with the same options, at the same tip and for the
+  same organisation or account. Once a run gets to writing they are dropped, whatever comes of it.
+
+## Reading an API
+
+What `sync/api.py` holds for an API with OAuth 2, a refresh token that is replaced on every use,
+and limits on calls.
+
+- **Read only.** It sends GET requests, and the POST to the token address.
+- **The new refresh token is saved before any other call:** written to a file beside the
+  credentials file, flushed to disk, renamed over it, mode 600, one process at a time. The new
+  file is opened before the token is spent. A refresh token only in the environment is refused,
+  because its replacement could not be saved.
+- **No credential is shown** in output, messages, commits or the state kept between runs, and
+  none is sent to an address that is not https or followed through a redirect.
+- **Limits are kept to:** at most 60 calls in any 60 seconds, the wait a 429 asks for, and a few
+  calls left unspent each day. When the wait is over ten minutes or the day's calls are spent,
+  the run stops and the next one goes on. A dropped connection or a 5xx is tried again.
+- **An answer without the list it should hold is an error,** never an empty list. A paged list
+  must hold as many records as the API counts; where it gives no count, only an empty page ends it.
+- **A refusal is a 401, 403 or 404.** Any other 4xx means the request was wrong, and stops the run.
+
 ## The runner
 
 `python3 -I sync/run.py <command> ...`. Its exit codes are the same for every module:
@@ -98,6 +174,7 @@ run: the mapping reports each again until the two sides agree.
 | 2 | Usage error, unknown module, or a manifest that does not conform. |
 | 3 | A push was written but the re-mirror does not show it. |
 | 4 | Refused: a push for a `pull` module, or a change set with no approval. |
+| 5 | The mirror was brought up to date, but for a collection the vendor no longer lets it read. |
 
 | Command | What it does |
 | --- | --- |
@@ -343,7 +420,7 @@ records claimed more than once, and records both claimed and skipped fail.
 
 ## Shared library
 
-`sync/synclib.py` and `sync/threeway.py` (Python) and `sync/synclib.sh` (bash), standard library and the tools the
+`sync/synclib.py`, `sync/threeway.py`, `sync/mirror.py` and `sync/api.py` (Python) and `sync/synclib.sh` (bash), standard library and the tools the
 kit already uses only (`git`, `jq`, `curl`, `gitsheets-axi`).
 
 | Need | Where |
@@ -355,6 +432,8 @@ kit already uses only (`git`, `jq`, `curl`, `gitsheets-axi`).
 | The run record and watermark sheet | `synclib.sh`: `sl_watermark`, `sl_record_run` |
 | Upsert per sheet to a named branch, one commit per sheet, the old path of a moved record removed | `synclib.sh`: `sl_upsert_sheet`; `synclib.py`: `upsert`, `delete`, `fresh_rollups` |
 | Comparing base, source and ours: one record, one sheet | `threeway.py`: `merge_record`, `plan_sheet` |
+| A raw mirror: conversion, inferred schemas, layout, one commit per sync, resuming | `mirror.py`: `mirror_value`, `infer_schema`, `read_layout`, `write_mirror`, `validate_mirror`, `Resume` |
+| A read-only OAuth 2 client that saves the replaced refresh token and keeps to limits | `api.py`: `EnvFile`, `Client`, `authorise` |
 | Reading a sheet at any commit from git objects | `synclib.py`: `Tree` |
 | Starting a mirror line, reconcile commits, temporary branches | `synclib.py`: `init_mirror`, `reconcile_commit`, `temp_branch` |
 | The reference parser and printer | `synclib.py`: `parse_ref`, `format_ref` |
@@ -402,3 +481,38 @@ and every later time. `load.sh` refuses repositories that exist, because loading
 overwrites edits and leaves a moved record in twice. Or it may be a mirror line in the workspace's repository, reconciled
 onto a working branch that holds both kits' sheets. Moving from the first to the second is in
 `mappings/harvest/README.md`, *Moving to a mirror in the workspace*.
+
+## The Xero module
+
+`mappings/xero/` is a `pull` module that only mirrors: one Xero organisation, by the rules of
+*Raw mirrors* and *Reading an API*. One command, `xero_sync.py`, mirrors, validates and does the
+one-time authorisation.
+
+**What it reads.** Every list of the Accounting API whose records have an id, and the lists of
+files, folders, fixed assets and projects, one sheet each (`module.toml`). It does not read
+reports, a record's history, or invoice reminder settings, which are not records with an id, nor
+the attached files themselves. It asks for four decimals in unit prices where Xero offers them,
+because Xero otherwise rounds to two, and for archived contacts, invoices and tracking
+categories and deleted bank transfers, which Xero otherwise leaves out.
+
+**Full and incremental.** The first run reads everything. Later runs ask the paged lists that
+support it only for what changed since the last commit, less five minutes, and read the short
+lists whole. `--full` reads everything again: Xero changes some fields, such as a contact's
+balance or a name copied into another record, without marking the record as changed.
+
+**One organisation.** Every run asks which organisation its credentials reach. It is refused when
+that is another than the one the mirror holds, or when Xero does not say.
+
+**Removing.** `--remove` asks for each missing record by its id and takes it out only on a 404.
+Currencies and payment services cannot be asked for that way: their lists come whole in one
+answer, and are taken at their word unless empty.
+
+**The layout it ships.** Every kind of transaction that has a date of its own by the year and
+month of it, then the id: `JournalDate` for journals, `Date` for the rest. Lists, repeating
+invoices, expense claims and linked transactions by the id alone.
+
+**Schemas are inferred.** Not generated from Xero's published schema, which the principle in
+[principles.md](principles.md) asks for by default, because Xero's leaves out fields it sends on
+most kinds of record: `DateString` on most transactions, `InvoicePaymentServices` on invoices,
+`AddressID` on a contact's addresses, `SortOrder` on journal lines. A schema made from it would
+not say what the mirror holds.

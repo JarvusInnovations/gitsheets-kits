@@ -1,0 +1,19 @@
+# One record per Xero collection: whether it was read, and up to when.
+[gitsheet]
+root = "sync-collections"
+path = "${{ sheet }}"
+
+[gitsheet.schema]
+type = "object"
+required = ["sheet", "resource", "status", "records"]
+additionalProperties = false
+
+[gitsheet.schema.properties]
+sheet = { type = "string" }
+resource = { type = "string" }
+status = { enum = ["ok", "refused"] }
+records = { type = "integer", minimum = 0 }
+read_through = { type = "string" }
+http_status = { type = "integer" }
+reason = { type = "string" }
+fields = { type = "object", additionalProperties = { type = "string" } }

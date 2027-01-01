@@ -21,7 +21,8 @@ commit id once; nothing stored names a branch.
 Exit 0 done; 1 the step failed or a check found failures, and nothing was
 moved; 2 usage, unknown module or a manifest that does not conform; 3 a push
 was written but the re-mirror does not show it; 4 refused: a push for a pull
-module, or a change set with no approval.
+module, or a change set with no approval; 5 a mirror was brought up to date but
+for a collection the vendor no longer lets it read.
 
 Standard library only (Python 3.11+), with git and gitsheets-axi.
 """
@@ -48,14 +49,27 @@ def say(*lines):
         print(line)
 
 
+LOST = 5
+
+
 def run_step(manifest, step, args):
-    """Run a module command; its exit 2 is a usage error, any other failure 1."""
+    """Run a module command; its exit 2 is a usage error, any other failure 1.
+    Returns 0, or LOST from a mirror step that did its work but lost a collection."""
     r = subprocess.run(manifest.command(step) + args)
-    if r.returncode == 0:
-        return
+    if r.returncode == 0 or (step == 'mirror' and r.returncode == LOST):
+        return r.returncode
     if r.returncode == 2:
         raise SyncError(f'{manifest.id} {step}: usage error (exit 2)', 2)
     raise SyncError(f'{manifest.id} {step}: failed (exit {r.returncode})', 1)
+
+
+def load_mapping(module):
+    """The manifest of a module that maps; one that only mirrors is refused."""
+    m = sl.load_manifest(module)
+    if 'map' not in m.commands:
+        raise SyncError(f'{m.id} only mirrors: it maps nothing, so there are no records to bring in. '
+                        'Attach its mirror with gitsheets-axi reconcile', 2)
+    return m
 
 
 def resolve(repo, ref, what):
@@ -89,8 +103,8 @@ def cmd_status(a):
                                           if m.mirror.get('watermark_sheet') else ''),
         f'schemas: {m.mirror["schemas"]["source"]}',
         f'mirror sheets: {len(m.sheets)} ({", ".join(m.sheets)})',
-        f'produces: {", ".join(p["sheet"] for p in m.produces)}',
-        f'consumes: {", ".join(c["sheet"] for c in m.consumes)}',
+        f'produces: {", ".join(p["sheet"] for p in m.produces) or "nothing, it only mirrors"}',
+        f'consumes: {", ".join(c["sheet"] for c in m.consumes) or "nothing"}',
         f'credentials (names only): {", ".join(m.data.get("credentials", [])) or "none"}',
         f'push: {"yes" if "push" in m.commands else "no"}')
     if not a.workspace:
@@ -129,8 +143,7 @@ def cmd_init_mirror(a):
 def cmd_mirror(a):
     m = sl.load_manifest(a.module)
     repo = repo_dir(a.repo)
-    run_step(m, 'mirror', [repo, '--branch', a.branch or m.mirror_branch] + a.rest)
-    return 0
+    return run_step(m, 'mirror', [repo, '--branch', a.branch or m.mirror_branch] + a.rest)
 
 
 def cmd_validate(a):
@@ -143,7 +156,7 @@ def cmd_validate(a):
 
 
 def cmd_map(a):
-    m = sl.load_manifest(a.module)
+    m = load_mapping(a.module)
     repo = repo_dir(a.repo)
     sha = resolve(repo, a.ref, 'mirror')
     if os.path.exists(a.out) and os.listdir(a.out):
@@ -393,7 +406,7 @@ def pinned(src, field, m, source, a):
 
 
 def cmd_reconcile(a):
-    m = sl.load_manifest(a.module)
+    m = load_mapping(a.module)
     repo = repo_dir(a.workspace)
     mirror = resolve(repo, a.mirror, 'mirror')
     tip = working_tip(repo, a.branch)
@@ -445,7 +458,7 @@ def cmd_reconcile(a):
 
 
 def cmd_import(a):
-    m = sl.load_manifest(a.module)
+    m = load_mapping(a.module)
     repo, mrepo = repo_dir(a.workspace), repo_dir(a.mirror_repo)
     mirror = resolve(mrepo, a.mirror, 'mirror')
     tip = working_tip(repo, a.branch)

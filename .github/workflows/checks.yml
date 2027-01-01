@@ -47,3 +47,6 @@ jobs:
 
       - name: Sync module runner
         run: tests/test_sync_modules.sh
+
+      - name: Xero sync module
+        run: python3 -I mappings/xero/tests/test_xero_sync.py

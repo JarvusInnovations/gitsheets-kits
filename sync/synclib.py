@@ -111,8 +111,8 @@ class Manifest:
     system = property(lambda self: self.data.get('system'))
     commands = property(lambda self: self.data['commands'])
     mirror = property(lambda self: self.data['mirror'])
-    produces = property(lambda self: self.data['map']['produces'])
-    consumes = property(lambda self: self.data['map']['consumes'])
+    produces = property(lambda self: self.data.get('map', {}).get('produces', []))
+    consumes = property(lambda self: self.data.get('map', {}).get('consumes', []))
 
     @property
     def sheets(self):
@@ -294,13 +294,15 @@ def write_tree(repo, base, files):
         env = {'GIT_INDEX_FILE': os.path.join(tmp, 'index')}
         if base:
             git(repo, 'read-tree', base, env=env)
+        lines = []
         for path, content in sorted(files.items()):
             if content is None:
-                git(repo, 'update-index', '--force-remove', '--', path, env=env)
+                lines.append(f'0 {"0" * 40}\t{path}\0')
             else:
                 sha = content if isinstance(content, str) else \
                     git(repo, 'hash-object', '-w', '--stdin', input=content).decode().strip()
-                git(repo, 'update-index', '--add', '--cacheinfo', f'100644,{sha},{path}', env=env)
+                lines.append(f'100644 {sha}\t{path}\0')
+        git(repo, 'update-index', '-z', '--index-info', input=''.join(lines).encode(), env=env)
         return git(repo, 'write-tree', env=env).decode().strip()
 
 
