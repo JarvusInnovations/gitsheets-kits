@@ -129,11 +129,6 @@ sheet = "invoices"
 contract = "gitsheets.io/ledger/invoice/v1"
 together = [["kind", "currency", "lines", "subtotal", "tax", "total"]]
 
-[[map.produces]]
-sheet = "payments"
-contract = "gitsheets.io/ledger/payment/v1"
-together = [["amount", "currency"]]
-
 # Every record of these mirror sheets is claimed by exactly one record of each
 # claiming sheet, or skipped with a reason (skipped.jsonl).
 [[map.consumes]]
@@ -159,10 +154,6 @@ claimed_by = ["time-entries"]
 [[map.consumes]]
 sheet = "invoices"
 claimed_by = ["invoices"]
-
-[[map.consumes]]
-sheet = "invoice-payments"
-claimed_by = ["payments"]
 
 [[map.consumes]]
 sheet = "user-cost-rates"

@@ -497,17 +497,17 @@ answers 404 for by id. Only then does an import see them as deleted.
 
 **Fields that go together:** an entry's `minutes`, `billable`, `billed`, `billed_rate` and
 `invoice`; a project's `billable` and `billing`; an invoice's lines, amounts, kind and
-currency; a payment's amount and currency.
+currency.
 
 It consumes `users` (claimed by `people`), `clients` (by `clients` and `customers`),
-`projects`, `tasks`, `time-entries`, `invoices`, `invoice-payments` (by `payments`) and
-`user-cost-rates` (by `people`, through each cost-rate item's `origin`). Its skip reasons are
+`projects`, `tasks`, `time-entries`, `invoices` and `user-cost-rates` (by `people`, through
+each cost-rate item's `origin`). Its skip reasons are
 those the mapping already counts: `timer_running`, `zero_hours`, `rounds_to_zero_minutes`,
 `negative_hours_refused`, `person_missing` and `project_missing` for time entries;
-`invoice_without_lines` for invoices; `payment_invoice_not_mapped` and
-`payment_invoice_missing` for payments; `cost_rate_without_account_currency` and
-`cost_rate_person_missing` for cost rates. The mirror's other sheets (assignments, expenses,
-estimates, company, export runs) are validated and read, but not consumed one record to one.
+`invoice_without_lines` for invoices; `cost_rate_without_account_currency` and
+`cost_rate_person_missing` for cost rates. The mirror's other sheets (invoice payments,
+assignments, expenses, estimates, company, export runs) are validated, and read where the
+mapping needs them, but not consumed one record to one.
 
 **Two layouts.** The mirror may be a branch of a repository of its own, mapped with
 `harvest_to_timesheet.py` and loaded once with `load.sh` into new, separate timesheet and

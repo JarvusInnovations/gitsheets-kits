@@ -131,10 +131,6 @@ out += b'trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n' % (len(o
 open(sys.argv[1], 'wb').write(out)
 PY
 $AXI attachment set invoices acme/2027-001 invoice.pdf --file "$work/invoice.pdf" >/dev/null
-# Paid in two parts. Settlement is derived from these, never stored.
-total=$(jq .total "$work/invoice.json")
-up payments '{"id":"2027-001-1","invoice":"2027-001","amount":100000,"currency":"USD","paid_on":"2027-02-20","recorded_at":"2027-02-21T10:15:00-05:00","method":"ACH","reference":"ACH-0001","notes":"Part payment"}'
-up payments "{\"id\":\"2027-001-2\",\"invoice\":\"2027-001\",\"amount\":$((total - 100000)),\"currency\":\"USD\",\"paid_on\":\"2027-03-01\",\"recorded_at\":\"2027-03-01T16:40:00-05:00\",\"method\":\"check\",\"reference\":\"1042\"}"
 git checkout -q HEAD -- .
 
 # 3. Accept it: mark the entries it bills, in one commit.
@@ -148,7 +144,7 @@ for d in people clients projects tasks rates time-entries time-entries-monthly t
   rm -rf "${here:?}/timesheet/$d"
   cp -R "$work/timesheet/$d" "$here/timesheet/$d"
 done
-for d in customers invoices payments; do
+for d in customers invoices; do
   rm -rf "${here:?}/ledger/$d"
   cp -R "$work/ledger/$d" "$here/ledger/$d"
 done

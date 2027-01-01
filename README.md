@@ -5,7 +5,7 @@ Ready-made record formats ("contracts") for [gitsheets](https://www.npmjs.com/pa
 There are two kits:
 
 - **Timesheet**: a small, vendor-neutral format a team can run its time tracking on, with billable rates for pricing it and cost rates, on each person, for what it costs.
-- **Ledger**: the core fields of an invoice, for the one place that keeps every invoice, whoever produced it, the customers it bills, and the payments that settle them.
+- **Ledger**: the core fields of an invoice, for the one place that keeps every invoice, whoever produced it, and the customers it bills.
 
 > Status: draft. Nothing here is published yet. Version `v1` of each contract may still change until it is released; after release it never changes, and a change becomes `v2`.
 
@@ -15,13 +15,13 @@ There are two kits:
 | --- | --- |
 | `contracts/` | The contracts, one file per kind of record, in the exact form gitsheets stores them. `contracts/harvestapp.com/` holds thin contracts for Harvest's own records. |
 | `timesheet/` | An example timesheet repository: settings, sample records, and monthly and yearly totals. |
-| `ledger/` | An example ledger repository holding its customers, one invoice drafted from the timesheet, and the two payments that settle it. |
+| `ledger/` | An example ledger repository holding its customers and one invoice drafted from the timesheet. |
 | `mappings/harvest/` | The Harvest sync module: keeping a mirror of Harvest's records up to date, validating it, the scripts that map it, and a back-test. |
 | `mappings/xero/` | The Xero sync module: a raw mirror of one Xero organisation, straight from its API. It maps nothing. |
 | `sync/` | The sync module interface: the manifest schema, the shared library and the runner that runs any module. |
 | `scripts/validate.sh` | Checks both examples with gitsheets, and shows that bad records are refused. |
 | `specs/`, `plans/` | What must be true of a contract and its mapping, and the record of each piece of work that built it. |
-| `tools/` | A reference invoice producer, the accept step, the done-through, billing, payment and rate checks, the rate rules, and scripts that rebuild the contracts and examples. |
+| `tools/` | A reference invoice producer, the accept step, the done-through, billing and rate checks, the rate rules, and scripts that rebuild the contracts and examples. |
 | `tests/` | Tests for those checks and the invoice producer, a markdown sheet implementing the time-entry contract, the Harvest mirror validator, and the sync library and runner (with invented test-double modules in `tests/sync-modules/`). |
 
 ## The Timesheet format in plain language
@@ -303,7 +303,7 @@ An **Invoice** is owned by a ledger, the one place that keeps every invoice and 
 
 - **Money is whole cents.** A line's `amount` is normally quantity times `unit_amount`, rounded half up. A line may be negative, for a discount or a prepayment drawn down.
 - **A credit note is an invoice record with `kind = "credit"`.** It is the document a customer receives when money goes back to them or what they owe goes down: its lines carry the negative amounts as issued, and its total is zero or less. `credits` names the invoice it offsets when there is one; a credit can also stand alone, such as a refund of unused prepaid funds. It is settled in the ledger like any invoice, by a refund or by applying it to another invoice. Not a negative total alone, because then a zero-total document would be ambiguous and a negative total entered in error would pass as a credit.
-- **"Paid" is not a status.** It is worked out from the payments that settle the invoice (below).
+- **"Paid" is not a status.** It will be worked out from the transactions that settle the invoice (below).
 - **The PDF the customer received** is attached to the record as `invoice.pdf`, for example `invoices/acme/2027-001/invoice.pdf`.
 - **Lines live inside the invoice record**, not as records of their own. An invoice is written once and then frozen. Its lines have no life outside it, and its totals must agree with them in one place. The PDF belongs to the whole invoice. Time entries are separate records for the opposite reasons: many people write them at once, each is changed on its own, and they are summed across weeks.
 
@@ -366,42 +366,7 @@ name = "Accounts Payable"
 
 ## Payments
 
-A **Payment** is money received against one invoice, or paid back on a credit note. It is the ledger transaction that settles an invoice. Payments live in the ledger, filed under the invoice they apply to (`payments/<invoice>/<id>.toml`):
-
-```toml
-amount = 100000           # 1,000.00, in cents
-currency = "USD"
-id = "2027-001-1"
-invoice = "2027-001"
-method = "ACH"
-notes = "Part payment"
-paid_on = "2027-02-20"
-recorded_at = "2027-02-21T10:15:00-05:00"
-reference = "ACH-0001"
-```
-
-| Field | Must have | What it is |
-| --- | --- | --- |
-| `id` | yes | Never renamed. |
-| `invoice` | yes | The id of the invoice record it applies to. gitsheets refuses a payment that names an invoice the ledger does not have. |
-| `amount` | yes | Whole cents, as on the invoice. Positive for money received. Negative for money paid back on a credit note. Zero is allowed, because imported histories contain zero payments. |
-| `currency` | yes | The invoice's currency. |
-| `paid_on` | yes | The day the money arrived, `YYYY-MM-DD`. |
-| `recorded_at` | yes | When the payment was recorded, with the time zone offset. |
-| `method`, `reference`, `notes`, `origin` | no | How it was paid (check, ACH, card); a transaction id or check number; text for people; where it came from. |
-
-- **One payment, one invoice.** A deposit that covers two invoices is two payment records.
-- **Settlement is worked out, never stored.** For a sent invoice, *paid* is the sum of its payments, and the *balance* is the total less paid. The invoice is **settled** when the balance is zero, **outstanding** when the customer still owes (or, on a credit note, is still owed), and **overpaid** when more came in than was due.
-- **A write-off is not a payment.** It needs a credit note, or a journal entry once the ledger has a contract for them.
-
-`tools/check_payments.py` checks that every payment names an invoice that exists, in that invoice's currency, and that no payment is on a draft or void invoice. It prints how many sent invoices are settled, outstanding and overpaid:
-
-```console
-$ python3 -I tools/check_payments.py ledger/
-payments: 2
-sent invoices: 1: settled 1, outstanding 0, overpaid 0
-payments: ok
-```
+There is no payment record. A payment will be recorded as a line on a transaction that settles the invoice, once the ledger has a transaction contract, which does not exist yet. Until then, whether an invoice imported from Harvest is paid is read from the Harvest mirror: its `invoices` and `invoice-payments` sheets.
 
 ## Using the examples
 
@@ -434,7 +399,6 @@ To start your own timesheet, copy `timesheet/.gitsheets/` into a new git reposit
 | Rate | `gitsheets.io/timesheet/rate/v1` |
 | Time entry billing (extension) | `gitsheets.io/timesheet/time-entry-billing/v1` |
 | Invoice | `gitsheets.io/ledger/invoice/v1` |
-| Payment | `gitsheets.io/ledger/payment/v1` |
 | Customer | `gitsheets.io/ledger/customer/v1` |
 
 Each is stored at `contracts/<name>.toml`.

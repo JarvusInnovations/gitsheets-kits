@@ -109,7 +109,7 @@ cp "$work/out" "$work/real"
 check "the real run's totals are the dry run's" "[ \"\$(grep -E '^[a-z-]+: [0-9]+ added' '$work/dry')\" = \"\$(grep -E '^[a-z-]+: [0-9]+ added' '$work/real')\" ]"
 check "every count, by category" "said 'time-entries: 1 added, 1 updated, 1 merged, 0 deleted, 1 moved, 0 unchanged, 0 local edits kept, 1 deleted here, 3 conflicts, 1 deletions waiting, 2 not from this source'" || cat "$work/out"
 # What the dry run said would change is what changed.
-git -C "$ws" diff --no-renames --name-only $t data -- time-entries clients customers rates invoices payments people projects tasks | sort > "$work/changed"
+git -C "$ws" diff --no-renames --name-only $t data -- time-entries clients customers rates invoices people projects tasks | sort > "$work/changed"
 check "exactly the files the dry run named changed" "[ \"\$(tr '\n' ' ' < '$work/changed')\" = 'clients/beta-example-2.toml customers/beta-example-2.toml $ana/02/harvest-5001.toml $ben/06/harvest-5009.toml $ben/06/harvest-5009/receipt.txt $ben/10/harvest-5009.toml $ben/10/harvest-5009/receipt.txt $ben/11/harvest-5011-5011.toml ' ]" || cat "$work/changed" "$work/out"
 check "moved: the entry is at its new date only, once" "has $ben/10/harvest-5009.toml && ! has $ben/06/harvest-5009.toml && grep -qxF '  moved: time-entries harvest:time_entries/5009: ben-okafor/2026/03/06/harvest-5009 -> ben-okafor/2026/03/10/harvest-5009' '$work/dry'"
 check "its attachment moved with it" "[ \"\$(show $ben/10/harvest-5009/receipt.txt)\" = receipt ] && ! has $ben/06/harvest-5009/receipt.txt"
