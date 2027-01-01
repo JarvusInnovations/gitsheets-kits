@@ -195,8 +195,26 @@ points a temporary branch under `sync-tmp/` at the commit and deletes it afterwa
 
 ## Sources
 
-A source is a named mirror the working branch reconciles from. Its file is
-`.gitsheets/sources/<name>.toml` on the working branch:
+A source is a named mirror the working branch reconciles from. It has two files on the working
+branch, with one owner each.
+
+**The declaration,** `.gitsheets/sources/<name>.toml`, is gitsheets' own, in the form gitsheets
+2.22 reads, and holds nothing of the kit's:
+
+```toml
+[source]
+ref = "refs/heads/mirror/harvest"
+```
+
+`ref` is the branch or tag the mirror is published at. The first reconcile writes the file, as
+gitsheets' own reconcile does, with the branch or tag `--mirror` names; for a commit id, with
+the module's conventional branch, when that holds the commit, and otherwise it is refused (exit
+2). A remote's branch is declared by its name there. A file that is there already is left as it
+is, and a mirror commit its ref does not hold is refused. Where a source *stands*, the commit
+its references resolve at in gitsheets, is in neither file: it is the nearest `Reconciled`
+trailer on the branch's first-parent line.
+
+**The state,** `.sync/<name>.toml`, is the kit's own, and gitsheets does not read it:
 
 ```toml
 module = "harvest"
@@ -213,7 +231,21 @@ full id of the mirror commit the working data was last reconciled to. `skipped` 
 consumed mirror records the last reconcile's mapping left out, each with its reason, sorted by
 reference. Nothing in it names a remote or a branch. The first reconcile of a source writes
 the file. It also carries what the last reconcile left open, `conflicts` and `gone` (below,
-*What a run leaves open*).
+*What a run leaves open*). It is outside `.gitsheets/` because gitsheets refuses a source file
+with keys it does not know, and because gitsheets stamps every rollup record with the state of
+that folder.
+
+**The pin is kept although the history says where the source stands,** because the two can
+differ. gitsheets' own reconcile moves a source and brings in no record. So a source may be
+attached with no state at all, until its first `reconcile` here, or stand further on than its
+records. The next `reconcile` starts from the pin, so it brings in everything since. Were the
+pin read from the history, the changes in between would be missed without a word.
+
+**The older place.** The kit kept its state at `.gitsheets/sources/<name>.toml` before gitsheets
+read that folder, and gitsheets 2.22 refuses such a file. It is still read there when `.sync/`
+has none. The next `reconcile` of that source writes the state to `.sync/` and the declaration
+in its place, in its one commit, even when the mirror has not moved. Each source is moved by its
+own reconcile, and gitsheets' source commands work again once the last one is.
 
 ## Bringing records in
 
@@ -259,7 +291,7 @@ source's record whole (or, for one gone from the source, deletes it). `<ref>` is
 `origin`. Both may be repeated, and a reference that names nothing in the run is a usage error.
 
 **What a run leaves open.** The pin moves although a conflict is open, so the conflict is kept
-in the source (or import) file: `[[conflicts]]` with the sheet, the reference, its kind, and
+in the state (or import) file: `[[conflicts]]` with the sheet, the reference, its kind, and
 for each field of the source's change not applied, a digest of its base value. `[[gone]]` keeps
 a digest of each record whose deletion is waiting, as last imported. So every later run reports
 the same conflict and can still tell what was edited here. The digests are for comparing only.
@@ -275,7 +307,7 @@ record that is added, updated, merged, moved, deleted, kept or in conflict, with
 never values; both print the counts by sheet and in total. A real run prints lines only for
 conflicts and waiting deletions.
 
-**All or nothing.** A run needs gitsheets-axi 2.21 or later and refuses an older one (exit 2)
+**All or nothing.** A run needs gitsheets-axi 2.22 or later and refuses an older one (exit 2)
 before it reads a record. Any refusal (a record its sheet does not accept, a deletion of something
 still referred to) leaves the working branch where it was. The same run twice changes nothing
 the second time and makes no commit.
@@ -284,10 +316,11 @@ the second time and makes no commit.
 
 `reconcile` brings a mirror commit's mapped records onto the working branch, as one commit:
 
-1. Resolve `--mirror` to a commit id *M*, and read the source file at the working branch's
-   tip *W*. A source file naming another module is refused. If the file pins *M* already,
-   and no option asks for more, there is nothing to do: exit 0. If it pins a commit that is not an ancestor of *M*, refuse,
-   because the mirror was rewritten.
+1. Resolve `--mirror` to a commit id *M*, and read the state file at the working branch's
+   tip *W*. A state file naming another module is refused. If the file pins *M* already, the
+   source is declared, and no option asks for more, there is nothing to do: exit 0. If it pins a
+   commit that is not an ancestor of *M*, or the source stands at one, refuse, because the mirror
+   was rewritten or *M* is an older commit of it.
 2. Report what changed: the merge base of *W* and *M* (the last reconciled mirror commit, found
    through the reconcile parents), and how many mirror files differ between it and *M*.
 3. Validate *M* with the module's validate step. A mirror that does not validate is refused.
@@ -297,12 +330,12 @@ the second time and makes no commit.
    branch at *W*: upserts in `map.produces` order, then deletions in the reverse order. Every record is validated against the working sheet's
    contracts and references. A produced sheet the working branch has no config for, or whose
    config does not implement the declared contract, is refused.
-6. Write the source file, pinning *M*, with the skipped list (the mapping's, and the records
-   deleted here) and what is left open. An import file for the source is removed. Recompute the
+6. Write the state file, pinning *M*, with the skipped list (the mapping's, and the records
+   deleted here) and what is left open, and the declaration if there is none. An import file for the source is removed. Recompute the
    workspace's rollups, which gitsheets stamps with the state of `.gitsheets/`.
 7. Run the reference and claims checks (below) on the result. A failure refuses the
    reconcile.
-8. Write the reconcile commit with git plumbing: the loaded tree with the new source file,
+8. Write the reconcile commit with git plumbing: the loaded tree with the new state file,
    parents *W* then *M*, and the trailer `Reconciled: <source>=<M>`. Move the working branch
    from *W* to it (refused if the branch moved meanwhile) and delete the temporary branch.
 
@@ -321,14 +354,14 @@ records in by the same rule and as one commit, and differs from `reconcile` in t
 - The commit has one parent, because the mirror commit is not in the workspace's repository.
   For the same reason the commit is recorded in an *import file*,
   `.sync/imports/<source>.toml` (`module`, `name`, `imported`, and what is left open), and
-  not in a source file, whose pin must be reachable. No reference resolves through it. It is
+  not in a state file, whose pin must be reachable. No reference resolves through it. It is
   outside `.gitsheets/` so that an import does not make every rollup stale.
 - The reference and claims checks need the mirror beside the records, so they do not run.
   Import instead refuses a result that would hold one source record twice.
 - A deletion that is waiting does not stop it.
 - A produced sheet whose config does not implement the declared contract is noted, not refused.
 
-It refuses a workspace that has a source file for the source. `reconcile` takes over from an
+It refuses a workspace that has either file of the source. `reconcile` takes over from an
 import file when the mirror's history has been brought into the workspace's repository.
 
 ## Push
@@ -356,7 +389,7 @@ changes were approved at.
 **The runner refuses** with exit 4 a push for a `pull` module, and a change set with no
 `approved`, an `approved` missing `by`, `at` or `working_commit`, or a `working_commit` that is
 not on the working branch. It refuses with exit 2 a change set for another source, or a source
-whose file names another module.
+whose state file names another module.
 
 **Then:**
 
@@ -397,25 +430,27 @@ nothing else.
 
 ## Checks
 
-`check` runs these at the working branch's tip, for every source file there, and reconcile
+`check` runs these at the working branch's tip, for every source with a state file there, and reconcile
 runs the last two before it commits. Each prints counts and the failing references.
+It also names, and does not fail for, a source that is only attached, one that stands further on
+than its records, and one whose state is in the older place.
 
 **Lineage.** For every commit on the working branch that carries a `Reconciled` trailer, each
-trailer's commit is one of that commit's parents other than the first, the source's file at
-that commit pins it, and every parent other than the first is named by a trailer; the files the
-commit changes from its first parent are the source files and files under the roots of the
-working branch's own sheets. A commit that changes a source file's pin without a trailer for
+trailer's commit is one of that commit's parents other than the first, the source is declared at
+that commit, its state pins it (or pins what it did before, as after gitsheets' own reconcile), and every parent other than the first is named by a trailer; the files the
+commit changes from its first parent are the sources' files and files under the roots of the
+working branch's own sheets. A commit that changes a state file's pin without a trailer for
 it fails. Every pinned commit at the tip is an ancestor of the tip.
 
-**References.** Every reference on the working branch to a declared source resolves: the
-source's file pins a commit, the sheet's config exists in that commit's tree, and a record with
+**References.** Every reference on the working branch to a source with a state file resolves: that
+file pins a commit, the sheet's config exists in that commit's tree, and a record with
 the key is in that sheet there (with each `{field}` the reference names equal to the record's).
-Failures name the working record and the reference. References to systems with no source file
+Failures name the working record and the reference. References to systems with no state file
 are not checked.
 
 **Claimed exactly once.** For every `map.consumes` entry of the source's module, in the mirror
 tree at the pinned commit, every record of the sheet is claimed by exactly one record of each
-`claimed_by` sheet, or is in the source file's `skipped` list with a reason. Unclaimed records,
+`claimed_by` sheet, or is in the state file's `skipped` list with a reason. Unclaimed records,
 records claimed more than once, and records both claimed and skipped fail.
 
 ## Shared library

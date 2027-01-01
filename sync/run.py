@@ -29,6 +29,7 @@ Standard library only (Python 3.11+), with git and gitsheets-axi.
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import tarfile
@@ -113,7 +114,11 @@ def cmd_status(a):
     if not a.source:
         raise SyncError('status with a workspace needs --source', 2)
     tip = working_tip(repo, a.branch)
-    src = sl.read_source(sl.Tree(repo, tip), a.source)
+    tree = sl.Tree(repo, tip)
+    src = sl.read_state(tree, a.source)
+    ref = sl.declared_ref(tree, a.source)
+    if ref:
+        say(f'source {a.source}: declared at {ref}')
     if src is None:
         say(f'source {a.source}: not reconciled yet on {a.branch}')
         return 0
@@ -396,7 +401,7 @@ def print_report(rows, lines, everything):
 
 
 def pinned(src, field, m, source, a):
-    """The mirror commit a source or import file names, or --base without one."""
+    """The mirror commit a state or import file names, or --base without one."""
     if src is not None and src.get('module') != m.id:
         raise SyncError(f'source {source} is fed by module {src.get("module")}, not {m.id}', 2)
     if src is not None and a.base:
@@ -405,17 +410,43 @@ def pinned(src, field, m, source, a):
     return src.get(field) if src else None
 
 
+def declaration(repo, tree, source, m, named, mirror):
+    """The ref to declare a source at, or None when it is declared already. It
+    is the branch or tag --mirror names, else the module's conventional branch."""
+    ref = sl.declared_ref(tree, source)
+    if ref:
+        at = sl.rev(repo, ref)
+        if at and not sl.is_ancestor(repo, mirror, at):
+            raise SyncError(f'{source}: {mirror[:12]} is not in {ref}, where .gitsheets/sources/{source}.toml says '
+                            'its mirror is; nothing was changed', 2)
+        return None
+    full = sl.git(repo, 'rev-parse', '--symbolic-full-name', named, check=False).decode().strip()
+    # A remote's branch is declared by the name it has there.
+    full = re.sub(r'^refs/remotes/[^/]+/', 'refs/heads/', full)
+    if full.startswith(('refs/heads/', 'refs/tags/')):
+        return full
+    usual = f'refs/heads/{m.mirror_branch}'
+    if sl.rev(repo, usual) and sl.is_ancestor(repo, mirror, usual):
+        return usual
+    raise SyncError(f'{source}: no branch to declare it at. Name the mirror by its branch or tag, not by commit', 2)
+
+
 def cmd_reconcile(a):
     m = load_mapping(a.module)
     repo = repo_dir(a.workspace)
     mirror = resolve(repo, a.mirror, 'mirror')
     tip = working_tip(repo, a.branch)
     wtree = sl.Tree(repo, tip)
-    src = sl.read_source(wtree, a.source)
+    src = sl.read_state(wtree, a.source)
     imp = None if src else sl.read_import(wtree, a.source)
     pin = pinned(src, 'reconciled', m, a.source, a) if src else pinned(imp, 'imported', m, a.source, a)
     opts = options(a)
-    if src and pin == mirror and not any(opts.values()):
+    ref = declaration(repo, wtree, a.source, m, a.mirror, mirror)
+    stands = sl.standing_at(repo, tip, a.source)
+    if stands and not (sl.rev(repo, stands) and sl.is_ancestor(repo, stands, mirror)):
+        raise SyncError(f'{a.source}: {a.branch} stands at {stands[:12]}, which is not an ancestor of {mirror[:12]}; '
+                        'nothing was changed')
+    if src and not ref and pin == mirror and not any(opts.values()):
         say(f'{a.source}: already reconciled to {mirror}; nothing to do')
         return 0
     if pin and not sl.rev(repo, pin):
@@ -427,10 +458,16 @@ def cmd_reconcile(a):
     say(f'{a.source}: reconciling {mirror}',
         f'last reconciled mirror commit (merge base): {base or "none"}',
         f'mirror files changed since: {len(changed)}')
-    tree, skipped, state, rows, lines = bring_in(m, a.source, repo, tip, repo, mirror, last,
+    # Declared first, so that the older form of the file is gone before gitsheets
+    # writes, and the rollups are stamped with the final .gitsheets/.
+    start = tip
+    if ref:
+        start = sl.commit_tree(repo, sl.write_tree(repo, tip, {sl.source_path(a.source): sl.render_declaration(ref)}),
+                               [tip], 'declared\n')
+    tree, skipped, state, rows, lines = bring_in(m, a.source, repo, start, repo, mirror, last,
                                                  threeway.State.read(src or imp), opts, strict=True)
     print_report(rows, lines, a.dry_run)
-    files = {sl.source_path(a.source): sl.render_source(a.source, m.id, mirror, skipped, state)}
+    files = {sl.state_path(a.source): sl.render_state(a.source, m.id, mirror, skipped, state)}
     if imp:
         files[sl.import_path(a.source)] = None
     tree = sl.fresh_rollups(repo, tip, sl.write_tree(repo, tree, files))
@@ -463,7 +500,7 @@ def cmd_import(a):
     mirror = resolve(mrepo, a.mirror, 'mirror')
     tip = working_tip(repo, a.branch)
     wtree = sl.Tree(repo, tip)
-    if sl.read_source(wtree, a.source) is not None:
+    if wtree.has(sl.source_path(a.source)) or sl.read_state(wtree, a.source) is not None:
         raise SyncError(f'{a.branch} reconciles {a.source} from a mirror in its own repository: use reconcile', 2)
     imp = sl.read_import(wtree, a.source)
     pin = pinned(imp, 'imported', m, a.source, a)
@@ -523,6 +560,15 @@ def cmd_check(a):
     for e in lerrs:
         say(f'  {e}')
     tree = sl.Tree(repo, tip)
+    states = sl.states_in(tree)
+    for name in sorted({*sl.declared_in(tree), *states}):
+        stands, pin = sl.standing_at(repo, tip, name), states.get(name, {}).get('reconciled')
+        if name not in states:
+            say(f'source {name}: at {stands}, attached only: none of its records are brought in')
+        elif stands != pin:
+            say(f'source {name}: at {stands}, but its records are from {pin}: reconcile it to bring in the rest')
+        if name in states and not sl.declared_ref(tree, name):
+            say(f'source {name}: its state is in the older form, which gitsheets refuses: the next reconcile rewrites it')
     refs, errs = sl.check_references(repo, tree)
     rows, cerrs = sl.check_claims(repo, tree)
     print_checks(refs, errs, rows, cerrs)
@@ -554,7 +600,7 @@ def cmd_push(a):
     if not approved_at or not sl.is_ancestor(repo, approved_at, tip):
         raise SyncError(f'the change set was approved at {approved["working_commit"]}, which is not on '
                         f'{a.branch}; nothing was pushed', 4)
-    src = sl.read_source(sl.Tree(repo, tip), a.source)
+    src = sl.read_state(sl.Tree(repo, tip), a.source)
     if src is None or src.get('module') != m.id:
         raise SyncError(f'{a.branch} has no source {a.source} fed by {m.id}', 2)
     changes = cs.get('changes')

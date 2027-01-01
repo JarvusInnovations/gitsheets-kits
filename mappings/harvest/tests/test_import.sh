@@ -5,7 +5,7 @@
 #   mappings/harvest/tests/test_import.sh
 #   SHEETS_AXI="npx -y -p gitsheets-axi@latest gitsheets-axi" mappings/harvest/tests/test_import.sh
 #
-# 0. a gitsheets-axi older than 2.21 is refused
+# 0. a gitsheets-axi older than 2.22 is refused
 # 1. a first import into an empty workspace; the same import again changes
 #    nothing; the mirror's repository is not written to
 # 2. a workspace that does not record its last mirror commit is refused
@@ -53,7 +53,7 @@ ana=time-entries/ana-lima/2026/03 ben=time-entries/ben-okafor/2026/03
 echo "== 0. an older gitsheets-axi"
 printf '#!/bin/sh\necho 2.16.0\n' > "$work/old-axi"; chmod +x "$work/old-axi"
 t=$(tip); SHEETS_AXI="$work/old-axi" import
-check "is refused, naming the version needed" "[ $rc -eq 2 ] && grep -q '2.21 or later is needed, found 2.16.0' '$work/err' && [ \"\$(tip)\" = $t ]"
+check "is refused, naming the version needed" "[ $rc -eq 2 ] && grep -q '2.22 or later is needed, found 2.16.0' '$work/err' && [ \"\$(tip)\" = $t ]"
 
 echo "== 1. a first import, twice"
 refs=$(git -C "$m" for-each-ref)
@@ -156,7 +156,7 @@ echo "== 7. moving on to a mirror in the workspace"
 git -C "$ws" fetch -q "$m" main:mirror/harvest
 run() { python3 -I "$kit/sync/run.py" "$@" > "$work/out" 2> "$work/err"; rc=$?; }
 run reconcile harvest "$ws" --source harvest --mirror mirror/harvest
-check "reconcile takes over from the import file, with no --base and no changes" "[ $rc -eq 0 ] && grep -q '^total: 0 added, 0 updated, 0 merged, 0 deleted, 0 moved, .* 0 conflicts' '$work/out' && ! has .sync/imports/harvest.toml && has .gitsheets/sources/harvest.toml" || cat "$work/err" "$work/out"
+check "reconcile takes over from the import file, with no --base and no changes" "[ $rc -eq 0 ] && grep -q '^total: 0 added, 0 updated, 0 merged, 0 deleted, 0 moved, .* 0 conflicts' '$work/out' && ! has .sync/imports/harvest.toml && has .gitsheets/sources/harvest.toml && show .sync/harvest.toml | grep -qx 'module = \"harvest\"'" || cat "$work/err" "$work/out"
 run check "$ws"
 check "and check passes" "[ $rc -eq 0 ]" || cat "$work/out"
 import

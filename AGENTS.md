@@ -49,4 +49,4 @@ library, and every module manifest against `sync/module.schema.json`),
 `tests/test_sync_modules.sh` (the sync runner, offline) and
 `mappings/xero/tests/test_xero_sync.py` (the Xero module, against an invented Xero) must pass;
 CI runs them on every pull request.
-They need Python 3.11+, `jq`, and `gitsheets` and `gitsheets-axi` 2.21 or later on `PATH`.
+They need Python 3.11+, `jq`, and `gitsheets` and `gitsheets-axi` 2.22 or later on `PATH`.
