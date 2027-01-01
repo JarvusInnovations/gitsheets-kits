@@ -38,9 +38,12 @@ files; a mirror of the books as they stood on a past date.
 - [x] A changed record, a new one and a new field arrive in one commit, and the mirror validates
 - [x] Refused collections are printed, recorded and named in the commit, and keep their records
 - [x] The replaced refresh token is on disk before the next call, mode 600, with nothing left beside it
+- [x] A list with no count is read to its end, an id twice in a pull stops the run, and a list cut short removes nothing
+- [x] A stopped run does not go on with another organisation's credentials, and a failed write leaves nothing to go on from
 - [x] A 429 is waited out as asked; a spent day stops the run, and the next one goes on
+- [x] An edited date moves the record in one commit with nothing left behind; a removed date files it under `none`; a mirror pulled again from scratch has the same paths
 - [x] A new layout files the sheet anew; two records at one path and one id at two paths are refused
-- [x] Against a real organisation of about 45,000 records: read whole, validated, second run without a commit, and attached to a workspace branch with gitsheets' reconcile
+- [x] Against a real organisation: read whole, validated, second run without a commit, and attached to a workspace branch with gitsheets' reconcile
 - [x] CI passes on the pull request
 
 ## Risks / unknowns
@@ -48,6 +51,9 @@ files; a mirror of the books as they stood on a past date.
 - **`authorise` has not been run against Xero itself,** only against the invented one.
 - **Journals, receipts, expense claims and payment services** were refused to the app used for
   the real run, so how they are read is tested only against the invented Xero.
+
+- **Asking for archived invoices and deleted bank transfers,** and how Xero answers past the last
+  page of a list with no count, rest on its published API description, not on a real run.
 
 ## Notes
 

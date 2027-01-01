@@ -68,7 +68,7 @@ them. Every command prints counts and messages, never credentials.
 
 | Step | Called as | Writes | Exit |
 | --- | --- | --- | --- |
-| mirror | `<mirror> <repo> --branch <branch> [options]` | Only that branch of that repository. | 0 brought up to date (also when nothing changed); 1 failed, and no run record was written, so the next run covers the same window; 2 usage. |
+| mirror | `<mirror> <repo> --branch <branch> [options]` | Only that branch of that repository. | 0 brought up to date (also when nothing changed); 1 failed, and no run record was written, so the next run covers the same window; 2 usage; 5 brought up to date, but for a collection it has read before and the vendor now refuses. |
 | validate | `<validate> <repo> --branch <branch>` | Nothing. | 0 every record conforms; 1 some do not; 2 usage or tool error. |
 | map | `<map> <repo> <out-dir> --branch <ref> [--source <name>] [--existing <dir>] [--previous <commit>] [--unsettled <file>]` | Only `<out-dir>`. | 0 mapped; 1 refused (for example, the mirror does not validate), and nothing written; 2 usage. |
 | push | `<push> <workspace> --changes <file> --receipt <file> [--dry-run]` | The vendor, and the receipt. | 0 every change written; 1 failed, with the receipt listing what was written before the failure; 2 usage. |
@@ -112,7 +112,8 @@ module uses it.
   or refused (with the HTTP status and the reason), how many records the mirror holds, the time
   it was read through, and the fields its layout adds.
 - **A refusal is never silent.** It is printed, recorded in the state sheet and named in the
-  commit. The records mirrored before it stay. A run in which everything is refused fails.
+  commit. The records mirrored before it stay. A run that is refused a collection the mirror has
+  read before exits 5, until the access is back. One never read exits 0.
 - **Schemas are inferred from the records:** the kinds seen, the fields every record has, and
   no others. They are made again when a sheet changes, so a new field shows in the same commit
   as the record that brought it. They describe and do not judge.
@@ -122,15 +123,25 @@ module uses it.
   date the vendor sent, and use them in the path. A record without that date gets `none`. The
   mirror remembers its layout, so later runs need no option, and a new layout files the sheets
   anew in one commit.
-- **A path is made only of facts that cannot change,** in the layouts a module ships. gitsheets
-  refers to a record by its path, so a record that moves breaks what refers to it. Where the
-  vendor sends no such fact, the id alone is the path. A run that moves a record says so.
-- **An id is at one path in its sheet.** Every run checks it, over every sheet, and refuses to
-  commit when it does not hold. What was written is read back and compared in the same step.
+- **Transactions are filed by date, lists by id,** in the layouts a module ships: a transaction
+  at the year, then the month, of its own effective date, then the vendor's id; a list, such as
+  contacts or accounts, at the id alone. A record with no date goes under `none/none`. A date is
+  taken as the vendor gives it, however unlikely.
+- **The path is the key.** A reference from gitsheets to a mirror record is its path in the sheet,
+  with the partition, as in `2026/03/<id>`.
+- **An edited date moves the record.** The old file goes and the new one is written in the same
+  commit, and moves are counted apart from added and changed records, in the output and in the
+  commit message.
+- **An id is at one path in its sheet.** Every run checks it, over every sheet, and fails without
+  a commit when it does not hold. What was written is read back and compared in the same step.
 - **Records the vendor no longer returns** are counted when a list was read whole, and stay
-  until a run is told `--remove`. An empty list is never read as everything being deleted.
+  until a run is told `--remove`. Even then the module takes out only those it knows the vendor
+  no longer has, so a list that was cut short removes nothing.
+- **An id that comes twice in one pull** stops the run before anything is written. Neither record
+  is taken over the other.
 - **A stopped run goes on.** Collections read whole are kept in the repository's git folder
-  until the run ends, and used by the next run with the same options at the same tip.
+  until the run ends, and used by the next run with the same options, at the same tip and for the
+  same organisation or account. Once a run gets to writing they are dropped, whatever comes of it.
 
 ## Reading an API
 
@@ -147,8 +158,9 @@ and limits on calls.
 - **Limits are kept to:** at most 60 calls in any 60 seconds, the wait a 429 asks for, and a few
   calls left unspent each day. When the wait is over ten minutes or the day's calls are spent,
   the run stops and the next one goes on. A dropped connection or a 5xx is tried again.
-- **An answer without the list it should hold is an error,** never an empty list, and a paged
-  list must hold as many records as the API counts.
+- **An answer without the list it should hold is an error,** never an empty list. A paged list
+  must hold as many records as the API counts; where it gives no count, only an empty page ends it.
+- **A refusal is a 401, 403 or 404.** Any other 4xx means the request was wrong, and stops the run.
 
 ## The runner
 
@@ -161,6 +173,7 @@ and limits on calls.
 | 2 | Usage error, unknown module, or a manifest that does not conform. |
 | 3 | A push was written but the re-mirror does not show it. |
 | 4 | Refused: a push for a `pull` module, or a change set with no approval. |
+| 5 | The mirror was brought up to date, but for a collection the vendor no longer lets it read. |
 
 | Command | What it does |
 | --- | --- |
@@ -478,21 +491,27 @@ one-time authorisation.
 files, folders, fixed assets and projects, one sheet each (`module.toml`). It does not read
 reports, a record's history, or invoice reminder settings, which are not records with an id, nor
 the attached files themselves. It asks for four decimals in unit prices where Xero offers them,
-because Xero otherwise rounds to two, and for archived contacts and tracking categories.
+because Xero otherwise rounds to two, and for archived contacts, invoices and tracking
+categories and deleted bank transfers, which Xero otherwise leaves out.
 
 **Full and incremental.** The first run reads everything. Later runs ask the paged lists that
 support it only for what changed since the last commit, less five minutes, and read the short
 lists whole. `--full` reads everything again: Xero changes some fields, such as a contact's
 balance or a name copied into another record, without marking the record as changed.
 
-**One organisation.** A run is refused when its credentials reach another organisation than the
-one the mirror holds.
+**One organisation.** Every run asks which organisation its credentials reach. It is refused when
+that is another than the one the mirror holds, or when Xero does not say.
 
-**The layout it ships.** Bank transfers and journals by the year and month Xero created them,
-then the id. Everything else by the id alone: the lists, and every other kind of transaction,
-because Xero sends no creation time for them. It sends only the document's date and the time of
-the last change, and both can change.
+**Removing.** `--remove` asks for each missing record by its id and takes it out only on a 404.
+Currencies and payment services cannot be asked for that way: their lists come whole in one
+answer, and are taken at their word unless empty.
+
+**The layout it ships.** Every kind of transaction that has a date of its own by the year and
+month of it, then the id: `JournalDate` for journals, `Date` for the rest. Lists, repeating
+invoices, expense claims and linked transactions by the id alone.
 
 **Schemas are inferred.** Not generated from Xero's published schema, which the principle in
 [principles.md](principles.md) asks for by default, because Xero's leaves out fields it sends on
-most kinds of record, so a mirror's schema made from it would not say what the mirror holds.
+most kinds of record: `DateString` on most transactions, `InvoicePaymentServices` on invoices,
+`AddressID` on a contact's addresses, `SortOrder` on journal lines. A schema made from it would
+not say what the mirror holds.
