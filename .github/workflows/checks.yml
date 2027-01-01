@@ -27,8 +27,8 @@ jobs:
         with:
           python-version: '3.13'
 
-      - name: Install gitsheets 2.21+
-        run: npm install --global 'gitsheets@^2.21' 'gitsheets-axi@^2.21'
+      - name: Install gitsheets 2.22+
+        run: npm install --global 'gitsheets@^2.22' 'gitsheets-axi@^2.22'
 
       - name: Validate the kits
         run: scripts/validate.sh

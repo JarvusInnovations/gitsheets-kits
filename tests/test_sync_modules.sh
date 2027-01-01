@@ -28,6 +28,9 @@
 #    deletes it
 # 6. a reconcile keeps edits, deletions and records made in the workspace, and
 #    --take-source settles a conflict
+# 7. beside gitsheets' own reconcile: a source only attached, one gitsheets moved
+#    further than the records, and a commit off the declared branch
+# 8. a state file where the kit used to keep it is read, and moved once
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 kit=$(cd "$here/.." && pwd)
@@ -102,8 +105,10 @@ check "reconcile: 0" "[ $rc -eq 0 ]" || cat "$work/err" "$work/out"
 d1=$(tip "$ws" data)
 check "two parents: data's old tip, then the mirror commit" "[ \"\$(git -C '$ws' log -1 --format=%P data)\" = '$d0 $m1' ]"
 check "the trailer names the source and the mirror commit" "git -C '$ws' log -1 --format=%B data | grep -qx 'Reconciled: harvest=$m1'"
-check "the source file pins it, names the module, and lists the skipped records" \
-  "git -C '$ws' show data:.gitsheets/sources/harvest.toml | grep -qx 'reconciled = \"$m1\"' && git -C '$ws' show data:.gitsheets/sources/harvest.toml | grep -qx 'module = \"harvest\"' && [ \$(git -C '$ws' show data:.gitsheets/sources/harvest.toml | grep -c '^\[\[skipped\]\]') -eq 3 ]"
+check "the state file pins it, names the module, and lists the skipped records" \
+  "git -C '$ws' show data:.sync/harvest.toml | grep -qx 'reconciled = \"$m1\"' && git -C '$ws' show data:.sync/harvest.toml | grep -qx 'module = \"harvest\"' && [ \$(git -C '$ws' show data:.sync/harvest.toml | grep -c '^\[\[skipped\]\]') -eq 3 ]"
+check "gitsheets' declaration names the mirror's branch, and nothing else" "[ \"\$(git -C '$ws' show data:.gitsheets/sources/harvest.toml)\" = \"\$(printf '[source]\\nref = \\\"refs/heads/mirror/harvest\\\"')\" ]"
+check "gitsheets reads the source and accepts the commit" "(cd '$ws' && $AXI --branch data sources --check | grep -q '^result: ok') && (cd '$ws' && $AXI --branch data sources | grep -qF 'harvest,refs/heads/mirror/harvest,$m1')"
 check "the workspace's checkout, index and files are untouched" "[ \"\$(state '$ws')\" = \"\$before\" ]"
 check "no mirror file in data's tree" "! git -C '$ws' cat-file -e data:time-entries/ana-lima/2026/03/02/5001.toml 2>/dev/null && ! git -C '$ws' cat-file -e data:.gitsheets/users.toml 2>/dev/null && ! git -C '$ws' cat-file -e data:export-runs 2>/dev/null"
 check "the mapped records are on data" "git -C '$ws' cat-file -e data:time-entries/ana-lima/2026/03/02/harvest-5001.toml && git -C '$ws' cat-file -e data:invoices/acme-corporation/2026-014.toml"
@@ -136,6 +141,7 @@ check "second reconcile: 0, from merge base $m1, one mirror file changed" "[ $rc
 check "its parents are data's last tip and the new mirror commit" "[ \"\$(git -C '$ws' log -1 --format=%P data)\" = '$d1 $m2' ]"
 check "the changed note came through" "git -C '$ws' show data:time-entries/ana-lima/2026/03/02/harvest-5001.toml | grep -q '^notes = \".*, revised\"$'"
 sync check "$ws"; check "check passes on two reconciles" "[ $rc -eq 0 ] && grep -q ', 2 reconcile commits, 0 problem' '$work/out'"
+check "the declaration is not written again" "git -C '$ws' diff --quiet '$d1' data -- .gitsheets"
 check "the workspace is still untouched" "[ \"\$(state '$ws')\" = \"\$before\" ]"
 
 echo "== 3. Harvest: a mirror line in the workspace, written by the mirror step"
@@ -165,7 +171,7 @@ HARVEST_PAUSE=0 HARVEST_SYNC_STUB="$work/api" HARVEST_SYNC_CLOCK=2026-05-01T12:0
 check "the mirror step writes mirror/harvest in the workspace, offline" "[ $rc -eq 0 ] && grep -q 'run recorded: 2026-05-01T120000Z' '$work/out' && git -C '$ws2' cat-file -e mirror/harvest:time-entries/ana-lima/2026/03/02/5001.toml" || cat "$work/err"
 check "and nothing else in the workspace" "[ \"\$(git -C '$ws2' for-each-ref --format='%(refname)' | sort | tr '\n' ' ')\" = 'refs/heads/data refs/heads/main refs/heads/mirror/harvest ' ]"
 sync reconcile harvest "$ws2" --source harvest --mirror mirror/harvest
-check "reconcile from it: 0; cost rates skipped for want of the company record, with that reason" "[ $rc -eq 0 ] && [ \$(git -C '$ws2' show data:.gitsheets/sources/harvest.toml | grep -c 'cost_rate_without_account_currency') -eq 3 ]" || cat "$work/err" "$work/out"
+check "reconcile from it: 0; cost rates skipped for want of the company record, with that reason" "[ $rc -eq 0 ] && [ \$(git -C '$ws2' show data:.sync/harvest.toml | grep -c 'cost_rate_without_account_currency') -eq 3 ]" || cat "$work/err" "$work/out"
 sync check "$ws2"; check "check passes" "[ $rc -eq 0 ]"
 
 echo "== 4. fake-books: reconcile and push"
@@ -180,7 +186,7 @@ echo '{"id": 20, "contact_id": 1, "total": 1000}' > "$FAKE_BOOKS_VENDOR/invoices
 sync init-mirror fake-books "$ws3" && sync mirror fake-books "$ws3"
 check "a Python module mirrors through the same runner" "[ $rc -eq 0 ] && git -C '$ws3' cat-file -e mirror/books:contacts/3.toml && git -C '$ws3' cat-file -e mirror/books:invoices/1/20.toml"
 sync reconcile fake-books "$ws3" --source books --mirror mirror/books
-check "reconcile: 0, two customers, the archived contact skipped with its reason" "[ $rc -eq 0 ] && git -C '$ws3' show data:customers/books-2.toml | grep -qx 'origin = \"books:contacts:2\"' && git -C '$ws3' show data:.gitsheets/sources/books.toml | grep -qx 'reason = \"archived\"'" || cat "$work/err" "$work/out"
+check "reconcile: 0, two customers, the archived contact skipped with its reason" "[ $rc -eq 0 ] && git -C '$ws3' show data:customers/books-2.toml | grep -qx 'origin = \"books:contacts:2\"' && git -C '$ws3' show data:.sync/books.toml | grep -qx 'reason = \"archived\"'" || cat "$work/err" "$work/out"
 check "claims: 3 records, 2 claimed, 1 skipped" "grep -qx 'claims books:contacts by customers: 3 records, 2 claimed once, 1 skipped, 0 unclaimed, 0 claimed more than once, 0 claimed and skipped' '$work/out'"
 dtip=$(tip "$ws3" data)
 cat > "$work/changes.json" <<EOF
@@ -235,13 +241,68 @@ echo '{"id": 1, "display_name": "Renamed there"}' > "$FAKE_BOOKS_VENDOR/contacts
 sync mirror fake-books "$ws3"
 sync reconcile fake-books "$ws3" --source books --mirror mirror/books
 check "a record changed on both sides is a conflict and is left alone" "[ $rc -eq 0 ] && grep -qx '  conflicts: customers books:contacts:1: changed here and in the source: name' '$work/out' && git -C '$ws3' show data:customers/books-1.toml | grep -qx 'name = \"Renamed here\"'" || cat "$work/err" "$work/out"
-check "a record deleted here stays deleted, listed as skipped with that reason" "! git -C '$ws3' cat-file -e data:customers/books-4.toml 2>/dev/null && git -C '$ws3' show data:.gitsheets/sources/books.toml | grep -qx 'reason = \"deleted_in_workspace\"'"
+check "a record deleted here stays deleted, listed as skipped with that reason" "! git -C '$ws3' cat-file -e data:customers/books-4.toml 2>/dev/null && git -C '$ws3' show data:.sync/books.toml | grep -qx 'reason = \"deleted_in_workspace\"'"
 check "a record made here is untouched" "git -C '$ws3' show data:customers/by-hand.toml | grep -qx 'name = \"Made here\"'"
 sync check "$ws3"; check "check passes with a conflict open" "[ $rc -eq 0 ]" || cat "$work/out"
 sync reconcile fake-books "$ws3" --source books --mirror mirror/books --take-source books:contacts:1
-check "--take-source settles it from the same mirror commit" "[ $rc -eq 0 ] && git -C '$ws3' show data:customers/books-1.toml | grep -qx 'name = \"Renamed there\"' && ! git -C '$ws3' show data:.gitsheets/sources/books.toml | grep -q conflicts" || cat "$work/err" "$work/out"
+check "--take-source settles it from the same mirror commit" "[ $rc -eq 0 ] && git -C '$ws3' show data:customers/books-1.toml | grep -qx 'name = \"Renamed there\"' && ! git -C '$ws3' show data:.sync/books.toml | grep -q conflicts" || cat "$work/err" "$work/out"
 sync check "$ws3"; check "check passes after it" "[ $rc -eq 0 ]" || cat "$work/out"
 check "no temporary branch is left behind" "[ -z \"\$(git -C '$ws3' branch --list 'sync-tmp/*')\" ]"
+
+echo "== 7. beside gitsheets' own reconcile"
+git -C "$ws3" config user.name test; git -C "$ws3" config user.email test@example.invalid
+attach() { (cd "$ws3" && $AXI --branch data reconcile "$1") > "$work/axi" 2>&1; rc=$?; }
+git -C "$ws3" fetch -q "$mirror" main:mirror/harvest
+p=$(tip "$ws3" mirror/harvest); git -C "$ws3" update-ref refs/heads/mirror/harvest "$p^"; p1=$(tip "$ws3" mirror/harvest)
+attach harvest=refs/heads/mirror/harvest
+check "gitsheets attaches a mirror beside a source the kit reconciles" "[ $rc -eq 0 ]" || cat "$work/axi"
+sync check "$ws3"
+check "check passes, and says none of its records are brought in" "[ $rc -eq 0 ] && grep -qx 'source harvest: at $p1, attached only: none of its records are brought in' '$work/out'" || cat "$work/out" "$work/err"
+sync import harvest "$ws3" --source harvest --mirror-repo "$mirror" --mirror main
+check "import is refused for it" "[ $rc -eq 2 ] && grep -q 'use reconcile' '$work/err'"
+sync reconcile harvest "$ws3" --source harvest --mirror "$p1"
+check "a reconcile to the commit it is attached at brings the records in" "[ $rc -eq 0 ] && grep -q '^time-entries: 7 added' '$work/out' && git -C '$ws3' show data:.sync/harvest.toml | grep -qx 'reconciled = \"$p1\"'" || cat "$work/out" "$work/err"
+sync check "$ws3"; check "check passes" "[ $rc -eq 0 ] && ! grep -q '^source harvest' '$work/out'" || cat "$work/out"
+git -C "$ws3" update-ref refs/heads/mirror/harvest "$p"
+attach harvest
+sync check "$ws3"
+check "gitsheets moves the source on: check passes, and says the records are behind" "[ $rc -eq 0 ] && grep -qx 'source harvest: at $p, but its records are from $p1: reconcile it to bring in the rest' '$work/out'" || cat "$work/axi" "$work/out"
+d=$(tip "$ws3" data)
+sync reconcile harvest "$ws3" --source harvest --mirror "$p1" --apply-deletions
+check "a reconcile behind where the source stands is refused" "[ $rc -eq 1 ] && grep -q 'stands at ${p:0:12}' '$work/err' && [ \"\$(tip '$ws3' data)\" = '$d' ]" || cat "$work/out" "$work/err"
+sync reconcile harvest "$ws3" --source harvest --mirror mirror/harvest
+check "the next reconcile brings in what gitsheets' move did not" "[ $rc -eq 0 ] && grep -q '^time-entries: 0 added, 1 updated' '$work/out'" || cat "$work/out" "$work/err"
+other=$(git -C "$ws3" commit-tree "$p^{tree}" -p "$p" -m "not on the mirror's branch")
+sync reconcile harvest "$ws3" --source harvest --mirror "$other"
+check "a commit the declared branch does not hold is refused" "[ $rc -eq 2 ] && grep -q 'is not in refs/heads/mirror/harvest' '$work/err'"
+(cd "$ws3" && $AXI --branch data sources --check) > "$work/axi" 2>&1
+check "gitsheets accepts the whole branch" "grep -q '^result: ok' '$work/axi'" || cat "$work/axi"
+
+echo "== 8. a workspace whose state is where the kit used to keep it"
+older() {  # data as an earlier kit left it: the state at the declaration's path
+  ( export GIT_INDEX_FILE="$work/index.tmp"; rm -f "$GIT_INDEX_FILE"; git -C "$ws" read-tree data
+    b=$(git -C "$ws" rev-parse data:.sync/harvest.toml)
+    git -C "$ws" update-index --force-remove .sync/harvest.toml
+    git -C "$ws" update-index --add --cacheinfo "100644,$b,.gitsheets/sources/harvest.toml"
+    git -C "$ws" update-ref refs/heads/data "$(git -C "$ws" log -1 --format=%B data | git -C "$ws" commit-tree "$(git -C "$ws" write-tree)" -p data^1 -p data^2)" )
+  (cd "$ws" && $AXI --branch data rollup time-entries-monthly && $AXI --branch data rollup time-entries-yearly) >/dev/null
+}
+older
+(cd "$ws" && $AXI --branch data sources) > "$work/axi" 2>&1
+check "gitsheets refuses it" "grep -q 'CONFIG_INVALID' '$work/axi'" || cat "$work/axi"
+sync status harvest "$ws" --source harvest; check "status still reads it" "[ $rc -eq 0 ] && grep -qx 'source harvest: module harvest, pinned to $m2' '$work/out'" || cat "$work/out"
+sync check "$ws"; check "check passes, and says the next reconcile rewrites it" "[ $rc -eq 0 ] && grep -q '^source harvest: its state is in the older form' '$work/out'" || cat "$work/out"
+git -C "$ws" show data:.gitsheets/sources/harvest.toml > "$work/state.old"; d=$(tip "$ws" data)
+sync reconcile harvest "$ws" --source harvest --mirror mirror/harvest --dry-run
+check "a dry run writes nothing" "[ $rc -eq 0 ] && [ \"\$(tip '$ws' data)\" = '$d' ]" || cat "$work/err"
+sync reconcile harvest "$ws" --source harvest --mirror mirror/harvest
+check "the next reconcile moves it, though the mirror did not move, and changes no record" "[ $rc -eq 0 ] && [ \"\$(tip '$ws' data)\" != '$d' ] && grep -q '^total: 0 added, 0 updated, 0 merged, 0 deleted, 0 moved, [0-9]* unchanged, 0 local edits kept' '$work/out'" || cat "$work/out" "$work/err"
+check "the state is the same, in its own file" "git -C '$ws' show data:.sync/harvest.toml | cmp -s - '$work/state.old'"
+check "gitsheets reads the source" "(cd '$ws' && $AXI --branch data sources --check | grep -q '^result: ok') && (cd '$ws' && $AXI --branch data sources | grep -qF 'harvest,refs/heads/mirror/harvest,$m2')"
+check "the rollups are fresh" "(cd '$ws' && $AXI --branch data rollup time-entries-yearly --check | grep -q '^result: fresh')"
+sync check "$ws"; check "check passes" "[ $rc -eq 0 ] && ! grep -q 'older form' '$work/out'" || cat "$work/out"
+d=$(tip "$ws" data); sync reconcile harvest "$ws" --source harvest --mirror mirror/harvest
+check "and once is enough" "[ $rc -eq 0 ] && [ \"\$(tip '$ws' data)\" = '$d' ]"
 
 if [ "$fail" -eq 0 ]; then echo "== all tests passed"; else echo "== FAILED"; fi
 exit "$fail"

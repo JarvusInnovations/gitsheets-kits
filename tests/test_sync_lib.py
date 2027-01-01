@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the sync module library (sync/synclib.py), with no network and
 no gitsheets: manifests against their schema, both reference spellings, the
-stub mode and paging, source files, and the lineage, reference and
+stub mode and paging, source and state files, and the lineage, reference and
 claimed-exactly-once checks on repositories built with git plumbing, and the
 three-way comparison (sync/threeway.py).
 
@@ -199,7 +199,8 @@ class Workspace:
         for c in customers:
             files[f'customers/{c["id"]}.toml'] = toml(c)
         if pin:
-            files[sl.source_path('books')] = sl.render_source('books', 'fake-books', pin, skipped)
+            files[sl.source_path('books')] = sl.render_declaration('refs/heads/mirror/books')
+            files[sl.state_path('books')] = sl.render_state('books', 'fake-books', pin, skipped)
         return sl.write_tree(self.repo, None, files)
 
     def commit_data(self, tree, parents=None, message='work\n'):
@@ -308,11 +309,41 @@ class Checks(unittest.TestCase):
         self.assertTrue(any('not reachable from the tip' in e for e in errs), errs)
 
     def test_lineage_trailer_and_pin_disagree(self):
-        m2 = self.w.mirror_commit(C)
-        self.w.commit_data(self.w.data_tree([cust(1), cust(2)], self.m1, self.skip3), [self.w.data, m2],
-                           f'reconcile\n\nReconciled: books={m2}\n')
+        m2, m3 = self.w.mirror_commit(C), self.w.mirror_commit(C)
+        self.w.commit_data(self.w.data_tree([cust(1), cust(2)], m2, self.skip3), [self.w.data, m3],
+                           f'reconcile\n\nReconciled: books={m3}\n')
         _c, errs = sl.check_lineage(self.tmp, 'data')
         self.assertTrue(any('pins' in e and 'Reconciled books=' in e for e in errs), errs)
+
+    def test_lineage_a_source_moved_by_gitsheets_keeps_the_pin(self):
+        m2 = self.w.mirror_commit(C)
+        self.w.commit_data(self.w.data_tree([cust(1), cust(2)], self.m1, self.skip3), [self.w.data, m2],
+                           f'Reconcile books\n\nReconciled: books={m2}\n')
+        self.assertEqual(sl.check_lineage(self.tmp, 'data')[1], [])
+        self.assertEqual(sl.standing_at(self.tmp, self.w.data, 'books'), m2)
+        self.assertEqual(sl.read_state(self.tree(), 'books')['reconciled'], self.m1)
+
+    def test_lineage_a_reconcile_without_a_declaration(self):
+        m2 = self.w.mirror_commit(C)
+        tree = sl.write_tree(self.tmp, self.w.data_tree([cust(1), cust(2)], m2, self.skip3),
+                             {sl.source_path('books'): None})
+        self.w.commit_data(tree, [self.w.data, m2], f'reconcile\n\nReconciled: books={m2}\n')
+        _c, errs = sl.check_lineage(self.tmp, 'data')
+        self.assertTrue(any('has no .gitsheets/sources/books.toml' in e for e in errs), errs)
+
+    def test_the_older_place_of_the_state_is_still_read(self):
+        older = {sl.source_path('books'): sl.render_state('books', 'fake-books', self.m1, self.skip3),
+                 sl.state_path('books'): None}
+        tree = sl.write_tree(self.tmp, self.w.data_tree([cust(1), cust(2)], self.m1, self.skip3), older)
+        self.w.data = sl.git(self.tmp, 'rev-parse', 'data^').decode().strip()
+        self.w.commit_data(tree, [self.w.data, self.m1], f'reconcile\n\nReconciled: books={self.m1}\n')
+        t = self.tree()
+        self.assertEqual((sl.read_state(t, 'books')['reconciled'], sl.declared_ref(t, 'books')), (self.m1, None))
+        self.assertEqual((list(sl.states_in(t)), sl.declared_in(t)), (['books'], {}))
+        self.assertEqual(self.claims(self.w.data)[1], [])
+        # Moving it to its own file is no move of the pin.
+        self.w.commit_data(self.w.data_tree([cust(1), cust(2)], self.m1, self.skip3))
+        self.assertEqual(sl.check_lineage(self.tmp, 'data')[1], [])
 
     def test_lineage_mirror_files_in_the_working_tree(self):
         m2 = self.w.mirror_commit(C)
@@ -322,12 +353,13 @@ class Checks(unittest.TestCase):
         _c, errs = sl.check_lineage(self.tmp, 'data')
         self.assertTrue(any('changes contacts/1.toml, which is not a working record' in e for e in errs), errs)
 
-    def test_source_file_round_trip(self):
-        text = sl.render_source('books', 'fake-books', self.m1, [{'ref': 'b', 'reason': 'x'}, {'ref': 'a', 'reason': 'y'}])
+    def test_state_file_round_trip(self):
+        text = sl.render_state('books', 'fake-books', self.m1, [{'ref': 'b', 'reason': 'x'}, {'ref': 'a', 'reason': 'y'}])
         data = tomllib.loads(text.decode())
         self.assertEqual(data['reconciled'], self.m1)
         self.assertEqual([s['ref'] for s in data['skipped']], ['a', 'b'])
-        self.assertEqual(sl.read_source(self.tree(), 'books')['module'], 'fake-books')
+        self.assertEqual(sl.read_state(self.tree(), 'books')['module'], 'fake-books')
+        self.assertEqual(sl.declared_in(self.tree()), {'books': 'refs/heads/mirror/books'})
 
 
 
@@ -404,7 +436,7 @@ class ThreeWay(unittest.TestCase):
         st = tw.State({('s', 'v:x:1'): {'kind': 'fields', 'base': {'x.at': 'd1', 'n': ''}},
                        ('s', 'v:x:2'): {'kind': 'id-taken', 'base': {}}}, {('s', 'v:x:3'): 'd2'})
         for text in (sl.render_import('b', 'fake-books', '0' * 40, st),
-                     sl.render_source('b', 'fake-books', '0' * 40, [{'ref': 'r', 'reason': 'x'}], st)):
+                     sl.render_state('b', 'fake-books', '0' * 40, [{'ref': 'r', 'reason': 'x'}], st)):
             self.assertEqual(tw.State.read(tomllib.loads(text.decode())), st)
 
 

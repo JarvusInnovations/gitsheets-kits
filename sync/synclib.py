@@ -7,7 +7,8 @@ commands read them.
 
     manifests     load_manifest, find_module, validate_schema
     git           Tree, rev, temp_branch, write_tree, init_mirror, reconcile_commit
-    sources       read_source, render_source, sources_in, read_import, render_import
+    sources       declared_ref, render_declaration, standing_at, read_state, render_state,
+                  states_in, read_import, render_import
     references    Ref, parse_ref, format_ref, Resolver, references_in
     checks        check_lineage, check_references, check_claims
     paging        stub_get, fetch_pages
@@ -28,7 +29,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 KIT = os.path.dirname(HERE)
 SCHEMA_PATH = os.path.join(HERE, 'module.schema.json')
 MANIFEST = 'module.toml'
-SOURCES_DIR = '.gitsheets/sources'
+SOURCES_DIR = '.gitsheets/sources'   # gitsheets' own declarations
+STATE_DIR = '.sync'                  # the kit's state, which gitsheets does not read
 IMPORTS_DIR = '.sync/imports'
 TRAILER = 'Reconciled'
 TMP_PREFIX = 'sync-tmp/'
@@ -350,8 +352,44 @@ def reconcile_commit(repo, branch, tip, tree, pins, subject, body=''):
 
 # ----------------------------------------------------------------- sources ----
 
+# A source has two files on the working branch. gitsheets owns the declaration,
+# .gitsheets/sources/<name>.toml, one [source] table with the ref the mirror is
+# published at. The kit owns the state, .sync/<name>.toml. Before gitsheets read
+# declarations the kit kept its state at the declaration's path; a file there
+# with no [source] table is that older form. It is still read, and the next
+# reconcile of its source writes both files in its place.
+
 def source_path(name):
     return f'{SOURCES_DIR}/{name}.toml'
+
+
+def state_path(name):
+    return f'{STATE_DIR}/{name}.toml'
+
+
+def is_older_state(data):
+    return 'source' not in data and 'module' in data
+
+
+def declared_ref(tree, name):
+    """The ref a source is declared at, or None: no declaration, or the older state."""
+    p = source_path(name)
+    data = tomllib.loads(tree.read([p])[0]) if tree.has(p) else {}
+    return data.get('source', {}).get('ref')
+
+
+def render_declaration(ref):
+    """A declaration as gitsheets writes it."""
+    return f'[source]\nref = {_toml_str(ref)}\n'.encode()
+
+
+def standing_at(repo, commit, name):
+    """The mirror commit a source stands at, as gitsheets reads it: the nearest
+    trailer on the first-parent line. None when it was never reconciled."""
+    for _sha, _parents, pins in _log(repo, commit, '--first-parent'):
+        if name in pins:
+            return pins[name]
+    return None
 
 
 def _toml_str(s):
@@ -372,8 +410,8 @@ def _render(head, skipped, state):
     return ('\n'.join(lines) + '\n').encode()
 
 
-def render_source(name, module, reconciled, skipped=(), state=None):
-    """A source file, canonical: keys sorted; what a reconcile left open
+def render_state(name, module, reconciled, skipped=(), state=None):
+    """A state file, canonical: keys sorted; what a reconcile left open
     (state, a threeway.State) and skipped sorted by ref."""
     return _render({'module': module, 'name': name, 'reconciled': reconciled}, skipped, state)
 
@@ -384,8 +422,8 @@ def import_path(name):
 
 def render_import(name, module, imported, state=None):
     """An import file: which commit of a mirror kept in another repository the
-    workspace was last brought up to. It is outside .gitsheets/ because every
-    rollup record is stamped with that folder's tree. Not a source file: nothing in this
+    workspace was last brought up to. Like the state file it is outside .gitsheets/,
+    because every rollup record is stamped with that folder's tree. Not a state file: nothing in this
     repository holds that commit, so no reference can resolve through it."""
     return _render({'module': module, 'name': name, 'imported': imported}, (), state)
 
@@ -395,21 +433,32 @@ def read_import(tree, name):
     return tomllib.loads(tree.read([p])[0]) if tree.has(p) else None
 
 
-def read_source(tree, name):
-    p = source_path(name)
-    if not tree.has(p):
-        return None
-    return tomllib.loads(tree.read([p])[0])
+def read_state(tree, name):
+    """A source's state file, in either place; None when nothing was reconciled."""
+    for p in (state_path(name), source_path(name)):
+        if tree.has(p):
+            data = tomllib.loads(tree.read([p])[0])
+            if p == state_path(name) or is_older_state(data):
+                return data
+    return None
 
 
-def sources_in(tree):
-    """{name: source file} for every source file in a tree."""
-    out = {}
-    for p in sorted(tree.blobs):
-        m = re.fullmatch(re.escape(SOURCES_DIR) + r'/([^/]+)\.toml', p)
-        if m:
-            out[m.group(1)] = tomllib.loads(tree.read([p])[0])
-    return out
+def _names_in(tree, folder):
+    return [m.group(1) for p in sorted(tree.blobs)
+            for m in [re.fullmatch(re.escape(folder) + r'/([^/]+)\.toml', p)] if m]
+
+
+def declared_in(tree):
+    """{name: ref} for every source gitsheets reads in a tree."""
+    refs = {n: declared_ref(tree, n) for n in _names_in(tree, SOURCES_DIR)}
+    return {n: r for n, r in refs.items() if r}
+
+
+def states_in(tree):
+    """{name: state file} for every source whose records a tree holds. A source
+    only attached, with gitsheets' own reconcile, has none."""
+    names = sorted({*_names_in(tree, STATE_DIR), *_names_in(tree, SOURCES_DIR)})
+    return {n: s for n in names for s in [read_state(tree, n)] if s is not None}
 
 
 # -------------------------------------------------------------- references ----
@@ -545,7 +594,7 @@ def _pinned(repo, sources):
 def check_references(repo, tree):
     """Every reference to a declared source resolves at its pinned commit.
     Returns (counts, errors)."""
-    sources = sources_in(tree)
+    sources = states_in(tree)
     manifests, errs = _manifests_for(sources)
     pins, perrs = _pinned(repo, {n: s for n, s in sources.items() if n in manifests})
     errs += perrs
@@ -585,7 +634,7 @@ def check_claims(repo, tree):
     """For every source, every record of every consumed mirror sheet at the
     pinned commit is claimed by exactly one record of each claiming sheet, or
     skipped with a reason. Returns (report rows, errors)."""
-    sources = sources_in(tree)
+    sources = states_in(tree)
     manifests, errs = _manifests_for(sources)
     pins, perrs = _pinned(repo, {n: s for n, s in sources.items() if n in manifests})
     errs += perrs
@@ -645,10 +694,10 @@ def check_claims(repo, tree):
     return rows, errs
 
 
-def _log(repo, branch):
+def _log(repo, branch, *options):
     """[(commit, parents, {source: pinned commit})] for every commit on branch."""
     out = git(repo, 'log', '--format=%H%x00%P%x00%(trailers:key=' + TRAILER + ',valueonly,separator=%x1f)%x1e',
-              branch).decode()
+              *options, branch).decode()
     rows = []
     for rec in out.split('\x1e'):
         rec = rec.strip('\n')
@@ -666,22 +715,27 @@ def _log(repo, branch):
 def check_lineage(repo, branch):
     """Reconcile commits on branch: parent, trailer and pin agree; only working
     files change; pins never move without a reconcile; every pin at the tip is
-    reachable from it. Returns (counts, errors)."""
+    reachable from it. A commit of gitsheets' own reconcile moves a source and
+    no record, so it leaves the pin where it was. Returns (counts, errors)."""
     tip = rev(repo, f'refs/heads/{branch}') or rev(repo, branch)
     if not tip:
         raise SyncError(f'no branch {branch}', 2)
     errs, counts = [], {'commits': 0, 'reconcile_commits': 0}
 
     def pins_at(commit):
-        return {n: s.get('reconciled') for n, s in sources_in(Tree(repo, f'{commit}:{SOURCES_DIR}', SOURCES_DIR)).items()}
+        tree = Tree(repo, f'{commit}:{STATE_DIR}', STATE_DIR)
+        tree.blobs |= Tree(repo, f'{commit}:{SOURCES_DIR}', SOURCES_DIR).blobs
+        return {n: s.get('reconciled') for n, s in states_in(tree).items()}
 
     log = _log(repo, tip)
-    # The sources folder's tree id in every commit, in one batch, so that only
-    # commits that change it are read.
+    # The ids of both folders in every commit, in one batch, so that only
+    # commits that change one are read.
     wanted = sorted({c for sha, parents, _p in log for c in [sha, *parents]})
-    out = git(repo, 'cat-file', '--batch-check', input=''.join(f'{c}:{SOURCES_DIR}\n' for c in wanted).encode())
-    folder = {c: (line.split()[0] if not line.endswith('missing') else None)
-              for c, line in zip(wanted, out.decode().splitlines())}
+    asked = [(c, d) for c in wanted for d in (STATE_DIR, SOURCES_DIR)]
+    out = git(repo, 'cat-file', '--batch-check', input=''.join(f'{c}:{d}\n' for c, d in asked).encode())
+    folder = {}
+    for (c, _d), line in zip(asked, out.decode().splitlines()):
+        folder.setdefault(c, []).append(None if line.endswith('missing') else line.split()[0])
     for sha, parents, pins in log:
         counts['commits'] += 1
         short = sha[:12]
@@ -695,15 +749,15 @@ def check_lineage(repo, branch):
             continue
         counts['reconcile_commits'] += 1
         tree = Tree(repo, sha)
+        now, before = pins_at(sha), pins_at(parents[0]) if parents else {}
         for src, mirror in sorted(pins.items()):
             if mirror not in parents[1:]:
                 errs.append(f'{short}: {TRAILER} {src}={mirror[:12]} is not one of its extra parents')
-            s = read_source(tree, src)
-            if s is None:
+            if not tree.has(source_path(src)):
                 errs.append(f'{short}: reconciles {src}, but has no {source_path(src)}')
-            elif s.get('reconciled') != mirror:
-                errs.append(f'{short}: {TRAILER} {src}={mirror[:12]}, but {source_path(src)} pins '
-                            f'{str(s.get("reconciled"))[:12]}')
+            if now.get(src) not in (mirror, before.get(src)):
+                errs.append(f'{short}: {TRAILER} {src}={mirror[:12]}, but {state_path(src)} pins '
+                            f'{str(now.get(src))[:12]}')
         for p in parents[1:]:
             if p not in pins.values():
                 errs.append(f'{short}: extra parent {p[:12]} is named by no {TRAILER} trailer')
@@ -712,7 +766,7 @@ def check_lineage(repo, branch):
             changed = git(repo, 'diff-tree', '-r', '--no-commit-id', '--name-only', '-z', parents[0], sha)
             mirror_trees = [Tree(repo, m) for m in pins.values() if rev(repo, m)]
             for path in filter(None, changed.decode().split('\0')):
-                if path.startswith((SOURCES_DIR + '/', IMPORTS_DIR + '/')):
+                if path.startswith((SOURCES_DIR + '/', STATE_DIR + '/')):
                     continue
                 if not any(r == '' or path.startswith(r + '/') for r in roots) or path.startswith('.gitsheets/'):
                     errs.append(f'{short}: changes {path}, which is not a working record')
@@ -779,7 +833,7 @@ def axi():
     return shlex.split(os.environ.get('SHEETS_AXI', 'gitsheets-axi'))
 
 
-MIN_AXI = (2, 21)
+MIN_AXI = (2, 22)
 
 
 def require_axi():
@@ -813,7 +867,7 @@ def delete(repo, branch, sheet, paths, message):
 
 def fresh_rollups(repo, tip, tree):
     """tree with its rollups recomputed. gitsheets stamps each rollup record
-    with the tree of .gitsheets/, so moving a pin there leaves them all stale."""
+    with the tree of .gitsheets/, so declaring a source there leaves them all stale."""
     t = Tree(repo, tree)
     rollups = [n for n in t.sheet_names() if 'rollup' in t.sheet_config(n)]
     if not rollups:

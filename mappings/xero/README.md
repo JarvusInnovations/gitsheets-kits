@@ -5,7 +5,7 @@ API. It only reads from Xero, and it only mirrors: it maps nothing into the kits
 What must be true of it is in [specs/sync-modules.md](../../specs/sync-modules.md), *The Xero
 module*, *Raw mirrors* and *Reading an API*.
 
-It needs Python 3.11+, `git` and `gitsheets-axi` 2.21 or later (set `SHEETS_AXI` to override).
+It needs Python 3.11+, `git` and `gitsheets-axi` 2.22 or later (set `SHEETS_AXI` to override).
 
 ## Authorise it once
 

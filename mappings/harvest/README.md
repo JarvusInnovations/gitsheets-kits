@@ -30,9 +30,13 @@ To move a workspace whose mirror is a repository of its own (not run here on any
 
 1. **Bring the mirror's history into the workspace's repository.** In the workspace: `git fetch <mirror-repo> <mirror-branch>:mirror/harvest`. The history comes with it, `export-runs` included, so the next sync continues from the same watermark.
 2. **Have one working branch with both kits' sheets.** The working branch needs the sheet configs of every sheet the module produces: the timesheet's `people`, `clients`, `projects`, `tasks`, `rates` and `time-entries`, and the ledger's `customers`, `invoices` and `payments`, with their contracts. A workspace whose timesheet and ledger are separate repositories brings them onto one branch first.
-3. **Reconcile:** `python3 -I sync/run.py reconcile harvest <workspace> --source harvest --mirror mirror/harvest`. Every record whose `origin` is already on the branch keeps its id, so nothing is renamed or duplicated. If the workspace was filled by an older import that left no `.sync/imports/harvest.toml`, add `--base <mirror commit>`, the commit it was imported from. The reconcile commit takes the mirror commit as its second parent and writes `.gitsheets/sources/harvest.toml`, pinning it.
+3. **Reconcile:** `python3 -I sync/run.py reconcile harvest <workspace> --source harvest --mirror mirror/harvest`. Every record whose `origin` is already on the branch keeps its id, so nothing is renamed or duplicated. If the workspace was filled by an older import that left no `.sync/imports/harvest.toml`, add `--base <mirror commit>`, the commit it was imported from. The reconcile commit takes the mirror commit as its second parent, declares the source to gitsheets in `.gitsheets/sources/harvest.toml`, and pins the commit in `.sync/harvest.toml`. If the mirror was attached with gitsheets' own reconcile first, this step is the same.
 4. **Check:** `python3 -I sync/run.py check <workspace>`. Lineage, references and claims must all pass. A record Harvest deleted is named by the reconcile, which `--apply-deletions` lets through.
 5. **From then on,** mirror to the workspace and reconcile: `python3 -I sync/run.py mirror harvest <workspace> --branch mirror/harvest`, then step 3 again. The old mirror repository can be archived.
+
+### A workspace reconciled by an earlier version of the kit
+
+The kit used to keep its own state, such as the pinned commit and the skipped records, in `.gitsheets/sources/harvest.toml`. gitsheets 2.22 reads that folder itself and refuses the file (`has unknown key "module"`). Nothing needs to be done by hand: run step 3 once. It reads the state from the old place, writes it to `.sync/harvest.toml` and puts gitsheets' declaration in its place, in one commit, even when the mirror has not moved. Name the mirror by its branch. Until then `check` and `status` still read the old file, and `check` says it is there.
 
 ## Mirror, validate, map
 
@@ -115,7 +119,7 @@ mappings/harvest/compare.sh <out-dir>
 python3 -I mappings/harvest/backtest_invoices.py <out-dir>/repo <out-dir>/ledger --mirror <mirror-repo> [--branch <name>] --all
 ```
 
-`harvest_to_timesheet.py` and `compare.sh` use `gitsheets-axi` (set `SHEETS_AXI` to override) and `load.sh` uses `gitsheets` (set `SHEETS_CLI`). Reference checking needs gitsheets 2.17 or later, and the kit needs gitsheets and gitsheets-axi 2.21 or later (`import` uses only `gitsheets-axi`): `SHEETS_CLI="npx -y -p gitsheets@latest gitsheets" SHEETS_AXI="npx -y -p gitsheets-axi@latest gitsheets-axi"`.
+`harvest_to_timesheet.py` and `compare.sh` use `gitsheets-axi` (set `SHEETS_AXI` to override) and `load.sh` uses `gitsheets` (set `SHEETS_CLI`). Reference checking needs gitsheets 2.17 or later, and the kit needs gitsheets and gitsheets-axi 2.22 or later (`import` uses only `gitsheets-axi`): `SHEETS_CLI="npx -y -p gitsheets@latest gitsheets" SHEETS_AXI="npx -y -p gitsheets-axi@latest gitsheets-axi"`.
 
 **Deterministic.** The mapping reads records in sorted path order and depends on nothing but its inputs, so the same mirror commit gives byte-identical output.
 
