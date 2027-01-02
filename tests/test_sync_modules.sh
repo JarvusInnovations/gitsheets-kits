@@ -31,6 +31,10 @@
 # 7. beside gitsheets' own reconcile: a source only attached, one gitsheets moved
 #    further than the records, and a commit off the declared branch
 # 8. a state file where the kit used to keep it is read, and moved once
+# 9. a workspace filled before the mapping wrote projects' task lists: the next
+#    reconcile adds them though the mirror did not move, once. A project edited
+#    here keeps its edit, a list a person wrote is a conflict, and time entries
+#    are untouched. gitsheets checks the ids of a list
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 kit=$(cd "$here/.." && pwd)
@@ -303,6 +307,48 @@ check "the rollups are fresh" "(cd '$ws' && $AXI --branch data rollup time-entri
 sync check "$ws"; check "check passes" "[ $rc -eq 0 ] && ! grep -q 'older form' '$work/out'" || cat "$work/out"
 d=$(tip "$ws" data); sync reconcile harvest "$ws" --source harvest --mirror mirror/harvest
 check "and once is enough" "[ $rc -eq 0 ] && [ \"\$(tip '$ws' data)\" = '$d' ]"
+
+echo "== 9. a field the mapping gained: projects' task lists"
+show() { git -C "$ws" show "data:$1"; }
+git -C "$ws" worktree add -q "$work/wt" data
+sed -i '/^added = /d' "$work/wt/.sync/harvest.toml"
+sed -i '/^tasks = /d' "$work/wt"/projects/*.toml
+( cd "$work/wt" && git commit -q -am "as an earlier kit left it" )
+git -C "$ws" worktree remove --force "$work/wt"
+(cd "$ws" && $AXI --branch data patch projects '{"id": "website-rebuild"}' --patch '{"name": "Renamed here"}' \
+  && $AXI --branch data upsert time-entries --data '{"id": "01kc0example0made0here0000", "person": "ana-lima", "date": "2026-03-05", "minutes": 45, "project": "support", "task": "development"}') >/dev/null
+d=$(tip "$ws" data)
+check "set up: no list, no record of it, a project renamed here, an entry made here" "! git -C '$ws' grep -qE '^(tasks|added) = ' data -- projects .sync && show projects/website-rebuild.toml | grep -qx 'name = \"Renamed here\"'"
+sync reconcile harvest "$ws" --source harvest --mirror mirror/harvest --dry-run
+check "the dry run names the project that gains its list and keeps its name" "[ $rc -eq 0 ] && [ \"\$(tip '$ws' data)\" = '$d' ] && grep -qx '  merged: projects harvest:projects/101: tasks (kept from here: name)' '$work/out'" || cat "$work/out" "$work/err"
+sync reconcile harvest "$ws" --source harvest --mirror mirror/harvest
+check "the reconcile brings the list in, though the mirror did not move" "[ $rc -eq 0 ] && grep -qx 'fields the mapping gained, brought in now: projects.tasks' '$work/out' && show projects/website-rebuild.toml | grep -qx 'tasks = \[ *\"design\" *\]'" || { cat "$work/out" "$work/err"; show projects/website-rebuild.toml; }
+check "the project edited here keeps its edit, and nothing else in it changed" "[ \"\$(git -C '$ws' diff -U0 '$d' data -- projects/website-rebuild.toml | grep -E '^[+-][^+-]')\" = '+tasks = [\"design\"]' ] && show projects/website-rebuild.toml | grep -qx 'name = \"Renamed here\"'" || git -C "$ws" diff "$d" data -- projects
+check "only that project and the state file changed: no time entry, no rollup" "[ \"\$(git -C '$ws' diff --name-only '$d' data | sort | tr '\n' ' ')\" = '.sync/harvest.toml projects/website-rebuild.toml ' ]" || git -C "$ws" diff --stat "$d" data
+check "the state says it was brought in" "show .sync/harvest.toml | grep -qx 'added = \[\"projects.tasks\"\]'"
+sync check "$ws"; check "check passes" "[ $rc -eq 0 ]" || cat "$work/out"
+d=$(tip "$ws" data); sync reconcile harvest "$ws" --source harvest --mirror mirror/harvest
+check "the next reconcile does nothing" "[ $rc -eq 0 ] && grep -q 'already reconciled' '$work/out' && [ \"\$(tip '$ws' data)\" = '$d' ]"
+check "gitsheets refuses a list with a task that does not exist, and the deletion of a listed task" \
+  "! (cd '$ws' && $AXI --branch data patch projects '{\"id\": \"support\"}' --patch '{\"tasks\": [\"design\", \"no-such-task\"]}') > '$work/axi' 2>&1 && grep -q 'no-such-task.* matches no tasks record' '$work/axi' && ! (cd '$ws' && echo design | $AXI --branch data delete tasks --stdin) > '$work/axi' 2>&1 && grep -q 'still referenced' '$work/axi'" || cat "$work/axi"
+git -C "$ws" worktree add -q "$work/wt" data
+sed -i '/^added = /d' "$work/wt/.sync/harvest.toml"
+sed -i 's/^tasks = .*/tasks = ["no-such-task"]/' "$work/wt/projects/website-rebuild.toml"
+( cd "$work/wt" && git commit -q -am "a list written by hand before the field was brought in, with an id that does not exist" )
+git -C "$ws" worktree remove --force "$work/wt"
+check "gitsheets' check finds the id written by hand" "! (cd '$ws' && $AXI --branch data check projects) > '$work/axi' 2>&1 && grep -q 'no-such-task' '$work/axi'" || cat "$work/axi"
+(cd "$ws" && $AXI --branch data patch projects '{"id": "website-rebuild"}' --patch '{"tasks": ["development"]}') >/dev/null
+sync reconcile harvest "$ws" --source harvest --mirror mirror/harvest
+check "a list a person wrote is a conflict and is left alone" "[ $rc -eq 0 ] && grep -qx '  conflicts: projects harvest:projects/101: changed here and in the source: tasks' '$work/out' && show projects/website-rebuild.toml | grep -qx 'tasks = \[\"development\"\]'" || cat "$work/out" "$work/err"
+sync reconcile harvest "$ws" --source harvest --mirror mirror/harvest --take-source harvest:projects/101
+check "--take-source settles it" "[ $rc -eq 0 ] && show projects/website-rebuild.toml | grep -qx 'tasks = \[\"design\"\]'" || cat "$work/out" "$work/err"
+git -C "$ws" worktree add -q "$work/wt" data
+sed -i '/^tasks = /d' "$work/wt/projects/website-rebuild.toml"
+( cd "$work/wt" && git commit -q -am "the list taken off again" )
+git -C "$ws" worktree remove --force "$work/wt"
+git -C "$ws" update-ref refs/heads/mirror/harvest "$(echo "a run that changed nothing" | git -C "$ws" commit-tree 'mirror/harvest^{tree}' -p mirror/harvest)"
+sync reconcile harvest "$ws" --source harvest --mirror mirror/harvest
+check "a list taken off here afterwards stays off" "[ $rc -eq 0 ] && grep -q '^projects: .* 1 local edits kept, .* 0 conflicts' '$work/out' && ! show projects/website-rebuild.toml | grep -q '^tasks'" || cat "$work/out" "$work/err"
 
 if [ "$fail" -eq 0 ]; then echo "== all tests passed"; else echo "== FAILED"; fi
 exit "$fail"

@@ -70,6 +70,7 @@ class ManifestSchema(unittest.TestCase):
         self.refused(lambda d: d['mirror']['sheets'][0].pop('contract'), 'contract is required')
         self.refused(lambda d: d.update(interface=2), 'must be 1')
         self.refused(lambda d: d.update(secret='x'), 'secret is not allowed')
+        self.refused(lambda d: d['map']['produces'][0].update(added=['x.y']), 'does not match')
 
     def test_pull_push_needs_a_push_command(self):
         d = manifest_data('fake-books')
@@ -431,6 +432,39 @@ class ThreeWay(unittest.TestCase):
         self.assertEqual((p.write, p.remove, p.counts['conflicts']), ([], [], 1))
         p, _a = self.plan({r: self.B}, twice, {r: self.B}, take={r})
         self.assertEqual((p.write, p.old_paths), ([self.B], {'a': ['old/a', 'new/a']}))
+
+    def test_a_field_the_mapping_gained_comes_in_once(self):
+        r = self.B['origin']
+        new = {**self.B, 'k': ['p', 'q']}   # what both mirror commits map to now
+
+        def after(ours, **kw):
+            p, _a = self.plan({r: new}, {r: [('a', ours)]} if ours else {}, {r: new}, **kw)
+            return p
+        # Without new_fields the gained field looks like one removed here, and stays out.
+        self.assertEqual(after(self.B).write, [])
+        p = after({**self.B, 'n': 9}, new_fields=['k'])
+        self.assertEqual((p.write, p.counts['merged']), ([{**new, 'n': 9}], 1))
+        p = after({**self.B, 'k': ['mine']}, new_fields=['k'])
+        self.assertEqual((p.write, p.counts['conflicts']), ([], 1))
+        # A record deleted here is not in conflict because its mapping grew.
+        p = after(None, new_fields=['k'])
+        self.assertEqual((p.write, p.counts['deleted here'], p.counts['conflicts']), ([], 1, 0))
+
+    def test_a_gained_field_waits_with_a_conflict_and_comes_in_once_it_is_settled(self):
+        r = self.B['origin']
+        new = {**self.B, 'n': 6, 'k': ['p']}
+        p, after = self.plan({r: new}, {r: [('a', {**self.B, 'n': 5})]}, {r: {**self.B, 'k': ['p']}}, new_fields=['k'])
+        self.assertEqual((p.write, p.counts['conflicts']), ([], 1))
+        p, _a = self.plan({r: new}, {r: [('a', {**self.B, 'n': 6})]}, {r: new}, before=after)
+        self.assertEqual(p.write, [new])
+
+    def test_the_gained_fields_are_written_to_both_files(self):
+        m = sl.load_manifest('harvest')
+        self.assertIn('projects.tasks', m.added)
+        for text in (sl.render_import('b', 'harvest', '0' * 40, added=m.added),
+                     sl.render_state('b', 'harvest', '0' * 40, added=m.added)):
+            self.assertEqual(tomllib.loads(text.decode())['added'], m.added)
+        self.assertNotIn(b'added', sl.render_state('b', 'fake-books', '0' * 40))
 
     def test_open_state_round_trips_through_the_files(self):
         st = tw.State({('s', 'v:x:1'): {'kind': 'fields', 'base': {'x.at': 'd1', 'n': ''}},

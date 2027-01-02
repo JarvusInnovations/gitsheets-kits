@@ -155,7 +155,7 @@ class Plan:
 
 
 def plan_sheet(sheet, base, theirs, ours, foreign_ids, gone, before, after, units=(), take=(), keep=(),
-               delete=False, first=False, module_conflicts=()):
+               delete=False, first=False, module_conflicts=(), new_fields=()):
     """What to do with one sheet.
 
     base, theirs   {ref: record} as the two mirror commits map
@@ -164,7 +164,13 @@ def plan_sheet(sheet, base, theirs, ours, foreign_ids, gone, before, after, unit
     gone(ref)      why the source no longer has a record for ref, or None while it does
     before, after  the State read, and the one being built for the next run
     first          nothing was ever imported from this source: every record is new
+    new_fields     fields the mapping gained that this workspace was never given:
+                   the base is compared without them, so they come in as a
+                   change in the source does
     """
+    mapped_base = base
+    if new_fields:
+        base = {ref: {k: v for k, v in r.items() if k not in new_fields} for ref, r in base.items()}
     plan = Plan()
 
     def conflict(ref, kind, detail, fields=None, store=True):
@@ -213,7 +219,7 @@ def plan_sheet(sheet, base, theirs, ours, foreign_ids, gone, before, after, unit
             if ref in take or (fresh and not open_here):
                 plan.write.append(t)
                 plan.note('added', ref)
-            elif ref not in keep and (open_here or digest(b) != digest(t)):
+            elif ref not in keep and (open_here or digest(mapped_base[ref]) != digest(t)):
                 conflict(ref, 'deleted-here', 'deleted here, and changed in the source')
                 plan.skipped.append({'ref': ref, 'reason': 'deleted_in_workspace'})
             else:
