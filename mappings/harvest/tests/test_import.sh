@@ -22,6 +22,7 @@
 # 6. settling: agreeing by hand lets the rest of the source's change in;
 #    --keep-local and --take-source
 # 7. with the mirror's history fetched into the workspace, reconcile takes over
+# 8. a task deleted here is left out of the projects' task lists
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 kit=$(cd "$here/../../.." && pwd)
@@ -161,6 +162,24 @@ run check "$ws"
 check "and check passes" "[ $rc -eq 0 ]" || cat "$work/out"
 import
 check "import is refused from then on" "[ $rc -eq 2 ] && grep -q 'use reconcile' '$work/err'"
+
+echo "== 8. a task deleted here is in no project's list"
+import2() { python3 -I "$kit/sync/run.py" import harvest "$ws2" --source harvest --mirror-repo "$m2" --mirror main "$@" > "$work/out" 2> "$work/err"; rc=$?; }
+m2="$work/mirror2" ws2="$work/ws2"
+cp -R "$here/fixture" "$m2"
+( cd "$m2" && sed 's/^id = 201$/id = 203/; s/^name = .*/name = "Research"/' tasks/201.toml > tasks/203.toml
+  sed 's/^id = .*/id = 3003/; s/^task_id = .*/task_id = 203/; s/^is_active = .*/is_active = false/' project-task-assignments/101/3001.toml > project-task-assignments/101/3003.toml
+  git init -q -b main && git add -A && git commit -q -m mirror )
+git init -q -b data "$ws2" && git -C "$ws" archive data .gitsheets | tar x -C "$ws2" && rm -rf "$ws2/.gitsheets/sources"
+( cd "$ws2" && git add -A && git commit -q -m sheets )
+import2
+check "the first import: exit 0" "[ $rc -eq 0 ]" || cat "$work/err"
+( cd "$ws2" && echo harvest-p101-t203 | $AXI --branch data delete rates --stdin >/dev/null && echo research | $AXI --branch data delete tasks --stdin >/dev/null )
+check "the task is deleted here" "! git -C '$ws2' cat-file -e data:tasks/research.toml 2>/dev/null"
+sed -i 's/^is_active = false$/is_active = true/' "$m2"/project-task-assignments/101/300[23].toml
+( cd "$m2" && git commit -q -am "two assignments made active" )
+import2
+check "the other newly active task is listed, the deleted one is not, and the import is not refused" "[ $rc -eq 0 ] && git -C '$ws2' show data:projects/website-rebuild.toml | grep -qx 'tasks = \[\"design\", \"development\"\]'" || { cat "$work/err" "$work/out"; git -C "$ws2" show data:projects/website-rebuild.toml; }
 
 if [ "$fail" -eq 0 ]; then echo "== all tests passed"; else echo "== FAILED"; fi
 exit "$fail"

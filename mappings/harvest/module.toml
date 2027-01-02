@@ -94,6 +94,8 @@ resource = "projects/{project_id}/user_assignments"
 # The kit sheets the mapping writes, in load order. together: fields that mean
 # something only together, so an import never combines our edit to one with
 # Harvest's change to another.
+# added: fields the mapping gained later, which a reconcile brings into records
+# imported before. Tasks come before the projects that list them.
 [[map.produces]]
 sheet = "people"
 contract = "gitsheets.io/timesheet/person/v1"
@@ -103,13 +105,14 @@ sheet = "clients"
 contract = "gitsheets.io/timesheet/client/v1"
 
 [[map.produces]]
+sheet = "tasks"
+contract = "gitsheets.io/timesheet/task/v1"
+
+[[map.produces]]
 sheet = "projects"
 contract = "gitsheets.io/timesheet/project/v1"
 together = [["billable", "billing"]]
-
-[[map.produces]]
-sheet = "tasks"
-contract = "gitsheets.io/timesheet/task/v1"
+added = ["tasks"]
 
 [[map.produces]]
 sheet = "rates"

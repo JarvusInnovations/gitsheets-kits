@@ -3,7 +3,7 @@
 # so every record is validated against its contracts, written canonically,
 # reference-checked (gitsheets 2.17+), and the rollups are computed:
 #
-#   <out-dir>/repo     the timesheet: people (with their cost rates), clients, projects, tasks, rates, time-entries
+#   <out-dir>/repo     the timesheet: people (with their cost rates), clients, tasks, projects, rates, time-entries
 #   <out-dir>/ledger   the ledger: customers, invoices
 #
 #   mappings/harvest/load.sh <out-dir> [--pdfs <mirror-repo> [--branch <name>]]
@@ -50,7 +50,7 @@ load() {  # load <repo> <example> <sheet>...
   git checkout -q HEAD -- .
 }
 
-load "$out/repo" timesheet people clients projects tasks rates time-entries
+load "$out/repo" timesheet people clients tasks projects rates time-entries
 load "$out/ledger" ledger customers invoices
 
 if [ -n "$pdfs" ]; then

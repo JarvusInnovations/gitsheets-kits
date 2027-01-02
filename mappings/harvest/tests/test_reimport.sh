@@ -24,6 +24,7 @@
 # 4. --negative-hours refuse leaves negative entries out and lists them
 # 5. a mirror that does not validate is refused, and nothing is written;
 #    without a company record no cost rate is mapped
+# 5c. each project's task list, from the active task assignments
 # 6. rename a project and the client in the mirror and import again into a
 #    workspace holding the same records: every id and path is unchanged, the
 #    renamed records carry the new names, nothing is duplicated; load.sh
@@ -125,6 +126,18 @@ cp -R "$work/mirror" "$work/nocompany"
 python3 -I "$map" "$work/nocompany" "$work/nc" > /dev/null
 check "cost rates are not mapped, and counted" "[ \"\$(jq '.issues.cost_rate_without_account_currency' '$work/nc/report.json')\" = 3 ] && ! grep -q cost_rates '$work/nc/people.jsonl'"
 check "every entry then has no cost rate" "[ \"\$(jq '.rate_lookup.cost_rate.none' '$work/nc/report.json')\" = 7 ]"
+
+echo "== 5c. task lists from task assignments"
+check "a project lists its active assignment's task and not the archived one's; one with none has no list" "[ \"\$(jq -c '[.id, .tasks]' '$work/a/projects.jsonl' | tr '\n' ' ')\" = '[\"brand-refresh\",null] [\"support\",null] [\"website-rebuild\",[\"design\"]] ' ] && [ \"\$(r '.issues.task_assignment_inactive_not_listed')\" = 1 ] && [ \"\$(r '.issues.project_with_task_list')\" = 1 ]"
+check "the loaded project holds it" "grep -qx 'tasks = \[\"design\"\]' '$pj/website-rebuild.toml'"
+cp -R "$work/mirror" "$work/lists"
+( cd "$work/lists/project-task-assignments" && mkdir 102
+  # assign <id> <task>: an active assignment to project 102, its task ids not in the order of their names
+  assign() { sed "s/^id = .*/id = $1/; s/^project_id = .*/project_id = 102/; s/^task_id = .*/task_id = $2/" 101/3001.toml > 102/$1.toml; }
+  assign 3003 202; assign 3004 201; assign 3005 999; assign 3006 202
+  cd "$work/lists" && git add -A && git commit -q -m "more assignments" )
+python3 -I "$map" "$work/lists" "$work/l" > /dev/null
+check "a list is sorted, each task once, without a task the mirror does not hold" "[ \"\$(jq -c 'select(.id == \"support\") | .tasks' '$work/l/projects.jsonl')\" = '[\"design\",\"development\"]' ] && [ \"\$(jq '.issues.task_assignment_task_missing' '$work/l/report.json')\" = 1 ]"
 
 echo "== 6. re-import after a rename"
 "$load" "$work/a" > /dev/null 2>"$work/load.err" && rc=0 || rc=$?

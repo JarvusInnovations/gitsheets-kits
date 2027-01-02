@@ -54,6 +54,10 @@ billing table; budgets that do not fit stay in x_harvest. report.json counts wha
 (tools/rates.py) give every mapped entry: the billed rate's source, the
 billable lookup for unbilled time, and the cost rate.
 
+Task lists: each project lists the tasks Harvest's active task assignments
+(is_active) give it, by the ids mapped here. Nothing else of an assignment but
+its rate is read.
+
 build() does all of it in memory and returns the records and the report, so a
 check on a real mirror can run without writing a record anywhere; main()
 writes them.
@@ -427,6 +431,24 @@ def project_billing(r, currency):
     return b
 
 
+def task_lists(assignments, task_key, deleted_here=()):
+    """{Harvest project id: sorted task ids}: the tasks assigned to each project
+    by an assignment Harvest marks active. Projects with none are not in it.
+    A task in deleted_here was imported and then deleted in the workspace, so
+    there is no record to list."""
+    out = collections.defaultdict(set)
+    for a in assignments:
+        if not a.get('is_active'):
+            ISSUES['task_assignment_inactive_not_listed'] += 1
+        elif a['task_id'] not in task_key:
+            ISSUES['task_assignment_task_missing'] += 1
+        elif a['task_id'] in deleted_here:
+            ISSUES['task_assignment_task_deleted_here'] += 1
+        else:
+            out[a['project_id']].add(task_key[a['task_id']])
+    return {p: sorted(ids) for p, ids in out.items()}
+
+
 def starting_rates(projects, task_assignments, user_assignments, users, project_key, task_key, person_key,
                    client_currency, run_date, existing_rates, previous=None, unsettled=(), conflicts=None):
     """Harvest's current rates on active projects, copied as they stand into
@@ -623,6 +645,12 @@ def build(mirror, negative_hours='carry', existing_repo=None, existing_ledger=No
         }),
     }) for r in clients]
 
+    deleted_tasks = set()
+    if previous and existing_repo:
+        deleted_tasks = {r['id'] for r in previous.sheet('tasks')
+                         if origin('tasks', r['id']) not in ex.by_origin['tasks']}
+    tasks_of = task_lists(task_assignments, task_key, deleted_tasks)
+
     client_currency = {r['id']: r.get('currency') for r in clients}
     project_client = {}
     out_projects = []
@@ -639,6 +667,7 @@ def build(mirror, negative_hours='carry', existing_repo=None, existing_ledger=No
             'starts_on': r.get('starts_on'),
             'ends_on': r.get('ends_on'),
             'billing': project_billing(r, account_currency),
+            'tasks': tasks_of.get(r['id']),
             'active': r.get('is_active'),
             'origin': origin('projects', r['id']),
             'x_harvest': drop_none({
@@ -668,6 +697,13 @@ def build(mirror, negative_hours='carry', existing_repo=None, existing_ledger=No
             'updated_at': r.get('updated_at'),
         }),
     }) for r in tasks]
+    mapped_tasks = {t['id'] for t in out_tasks}
+    for p in out_projects:
+        unknown = set(p.get('tasks', ())) - mapped_tasks
+        if unknown:
+            raise MirrorError(f"project {p['id']} would list tasks that are not mapped: {', '.join(sorted(unknown))}")
+    issues['project_with_task_list'] += sum('tasks' in p for p in out_projects)
+    issues['project_without_task_list'] += sum('tasks' not in p for p in out_projects)
 
     out_entries = []
     mapped = []          # the Harvest entries that were carried
@@ -806,8 +842,8 @@ def build(mirror, negative_hours='carry', existing_repo=None, existing_ledger=No
         ridx.lookup(oe)[0] for oe in out_entries
         if oe.get('billable') and oe.get('billed') is not True and oe['project'] in active_projects)
 
-    sheets = [('people', people), ('clients', out_clients), ('projects', out_projects),
-              ('tasks', out_tasks), ('rates', rates), ('time-entries', out_entries), ('customers', customers),
+    sheets = [('people', people), ('clients', out_clients), ('tasks', out_tasks),
+              ('projects', out_projects), ('rates', rates), ('time-entries', out_entries), ('customers', customers),
               ('invoices', out_invoices)]
     sheets = [(sheet, sorted(rows, key=lambda r: r['id'])) for sheet, rows in sheets]
     counts = {sheet: len(rows) for sheet, rows in sheets}
@@ -878,10 +914,10 @@ def main(repo, out, branch=None, negative_hours='carry', existing_repo=None, exi
     try:
         mirror = Mirror(repo, branch or 'HEAD')
         before = Mirror(repo, previous) if previous else None
+        sheets, pdfs, report = build(mirror, negative_hours, existing_repo, existing_ledger, validation, before,
+                                     unsettled)
     except MirrorError as err:
         sys.exit(f'error: {err}')
-    sheets, pdfs, report = build(mirror, negative_hours, existing_repo, existing_ledger, validation, before,
-                                 unsettled)
     refused_negative = report['time_entries'].get('refused_negative_hours_ids') or []
     os.makedirs(out, exist_ok=True)
     for sheet, rows in sheets:
