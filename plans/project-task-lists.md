@@ -33,16 +33,16 @@ Out: which people may work on which project; anything about the pair of a projec
 4. Both sides of the three-way comparison are mapped by the same code, so a new field would look
    like one removed in the workspace and never arrive. The manifest therefore names added
    fields, and the state file which of them a workspace has been given. Until it has, the base
-   is compared without them. Two other ways were set aside: a base that is unknown, which would
-   make every record a conflict where the field differs and could not tell a removal; and
-   taking the source's records whole, which loses edits.
+   is compared without them. Two other ways were set aside: treating the field's base as unknown,
+   which would make every project a conflict; and taking the source's records whole, which
+   loses edits.
 
 ## Validation
 
-- [ ] gitsheets refuses a project that lists a task that does not exist, on a write and in `check`, and the deletion of a listed task
-- [ ] The mapping lists the active assignments only, sorted, and a project with none gets no `tasks`
-- [ ] A workspace filled before the field existed gains it with the mirror unmoved; a project renamed there keeps its name; time entries are not touched; the next run does nothing
-- [ ] A list a person wrote is not overwritten, and one removed afterwards stays removed
+- [x] gitsheets refuses a project that lists a task that does not exist, on a write and in `check`, and the deletion of a listed task
+- [x] The mapping lists the active assignments only, sorted, and a project with none gets no `tasks`
+- [x] A workspace filled before the field existed gains it with the mirror unmoved; a project renamed there keeps its name; time entries are not touched; the next run does nothing
+- [x] A list a person wrote is not overwritten, and one removed afterwards stays removed
 - [ ] All checks pass locally and in CI
 
 ## Risks / unknowns
