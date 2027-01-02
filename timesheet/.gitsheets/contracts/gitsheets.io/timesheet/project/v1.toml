@@ -129,6 +129,18 @@ description = "First day of the project, YYYY-MM-DD. Optional."
 format = "date"
 type = "string"
 
+[properties.tasks]
+description = "The tasks this project offers for new time: task ids. Absent or empty means there is no list, and a tool offers the tasks that name this project and the tasks that name none. When there is a list, a tool offers exactly the listed tasks that are active, so a task that names this project must be listed too, and one that names another project must not be. It limits what is offered, not what is valid: an entry may hold a task that is not listed."
+type = "array"
+uniqueItems = true
+
+[properties.tasks.items]
+description = "The id of a task record."
+maxLength = 128
+minLength = 1
+pattern = "^[a-z0-9]+(-[a-z0-9]+)*$"
+type = "string"
+
 [then]
 required = ["billable"]
 

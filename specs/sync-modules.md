@@ -58,7 +58,7 @@ refused with exit 2.
 | `mirror.schemas.contracts` | unless `inferred` | The folder holding the mirror's contracts, relative to the module. |
 | `mirror.schemas.generate` | `generated` only | The command that generates them from the vendor's schema. |
 | `mirror.sheets` | yes | One entry per mirror sheet: `name`, `contract` (unless the schemas are `inferred`), `resource` (the vendor's resource path, with `{field}` for each parent id, such as `invoices/{invoice_id}/payments`), `key` (the field holding the vendor's id, default `id`), and `read_from` (`api`, the default, or `export`: the sheet is filled from a file a person exported from the vendor's screens, never by the mirror step; `resource` then names the report). |
-| `map.produces` | with `map` | The kit sheets the mapping writes, in load order, each with the `contract` that sheet implements and, optionally, `together`: lists of top-level fields that mean something only together (below, *Bringing records in*). |
+| `map.produces` | with `map` | The kit sheets the mapping writes, in load order, each with the `contract` that sheet implements and, optionally, `together`: lists of top-level fields that mean something only together, and `added`: top-level fields the mapping gained after records had been brought in with it (both below, *Bringing records in*). |
 | `map.consumes` | with `map` | The mirror sheets the mapping consumes, each with `claimed_by`: the working sheets whose records claim its records (below, *Claimed exactly once*). |
 
 ## Calling convention
@@ -231,7 +231,8 @@ ref = "harvest:time_entries/5003"
 full id of the mirror commit the working data was last reconciled to. `skipped` lists the
 consumed mirror records the last reconcile's mapping left out, each with its reason, sorted by
 reference. Nothing in it names a remote or a branch. The first reconcile of a source writes
-the file. It also carries what the last reconcile left open, `conflicts` and `gone` (below,
+the file. `added`, when there is one, lists the fields a mapping gained later that have been
+brought in (below, *Fields the mapping gained*). The file also carries what the last reconcile left open, `conflicts` and `gone` (below,
 *What a run leaves open*). It is outside `.gitsheets/` because gitsheets refuses a source file
 with keys it does not know, and because gitsheets stamps every rollup record with the state of
 that folder.
@@ -259,8 +260,9 @@ of each are compared:
 - **ours**: what the working branch holds.
 
 Both mappings are made now, by the same code, so a change in the mapping itself is not
-mistaken for an edit or for a change in the vendor. (It also does not reach records already
-imported: only a change in the vendor's data does.) The base is not our own last reconcile
+mistaken for an edit or for a change in the vendor. It also does not reach records already
+imported: only a change in the vendor's data does, or a field the manifest lists as added
+(below). The base is not our own last reconcile
 commit, because that holds the edits it kept, and the next run would then take them for the
 vendor's.
 
@@ -284,6 +286,15 @@ vendor's.
 ours. Fields a manifest lists under `together` are one unit: when each side changed any of
 them, that is a conflict, even if they changed different ones. So an entry whose minutes were
 edited here while the vendor billed it is never quietly combined.
+
+**Fields the mapping gained.** A mapping that starts to write a field lists it under `added` for
+its sheet, and every run records in the state (or import) file which added fields it brought in
+(`added = ["projects.tasks"]`). While a field is not recorded there, the base is taken without
+it, because the workspace was never given it. So the rule above does the rest: a record without
+the field gains it and keeps its other edits; one where a person already wrote the field
+differently is a conflict; a record deleted here stays deleted, and is no conflict. This happens
+once per workspace, also when the mirror has not moved. After that the field is like any other:
+one removed or changed here stays so.
 
 **Settling a conflict.** Either the record is edited so the two sides agree, and the next run
 brings in the rest of the source's change; or a run is told: `--keep-local <ref>` leaves the
@@ -319,7 +330,8 @@ the second time and makes no commit.
 
 1. Resolve `--mirror` to a commit id *M*, and read the state file at the working branch's
    tip *W*. A state file naming another module is refused. If the file pins *M* already, the
-   source is declared, and no option asks for more, there is nothing to do: exit 0. If it pins a
+   source is declared, no added field is still to be brought in, and no option asks for more,
+   there is nothing to do: exit 0. If it pins a
    commit that is not an ancestor of *M*, or the source stands at one, refuse, because the mirror
    was rewritten or *M* is an older commit of it.
 2. Report what changed: the merge base of *W* and *M* (the last reconciled mirror commit, found
@@ -482,7 +494,16 @@ mirror (watermark sheet `export-runs`). Its commands are `sync.sh` (mirror), `va
 (validate) and `map.sh` (map, which runs `harvest_to_timesheet.py` with `--existing` as both
 the timesheet and the ledger). Its behaviour documented in `mappings/harvest/README.md` is
 unchanged: the same mirror output for the same input, and the same mapping output byte for
-byte, plus `skipped.jsonl`. Its references keep the older spelling.
+byte, plus `skipped.jsonl` and each project's `tasks`. Its references keep the older spelling.
+
+**A project's task list** comes from Harvest's task assignments: the tasks assigned to the
+project by an assignment with `is_active = true`, as the ids their records have in the
+workspace, each once, sorted. A project with no such assignment gets no `tasks`. An assignment
+whose task is not in the mirror, or was deleted in the workspace, is left out and counted, so
+every listed id is a task the workspace has. Whether the task itself is archived is on the task.
+An assignment's billable flag, rate and budget stay out of the list; its rate goes to the
+starting price list. `tasks` is an added field of `projects`, and tasks are written before the
+projects that list them.
 
 **Rates and assignments are refreshed.** Every sync lists all of Harvest's task assignments and
 user assignments, whole and not since the watermark, so a mirror that missed some catches up.
