@@ -2,6 +2,7 @@ billable = true
 client = "acme"
 id = "acme-support"
 name = "Support retainer"
+tasks = ["development", "meetings"]
 
 [billing]
 method = "hourly"

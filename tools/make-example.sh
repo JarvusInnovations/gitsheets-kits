@@ -53,6 +53,8 @@ up tasks '{"id":"development","name":"Development","billable":true}'
 up tasks '{"id":"meetings","name":"Meetings"}'
 up tasks '{"id":"admin","name":"Administration","billable":false}'
 up tasks '{"id":"content-migration","name":"Content migration","project":"acme-website-rebuild","billable":true}'
+# Support offers these two tasks and no others. The other projects have no list.
+$AXI patch projects '{"id":"acme-support"}' --patch '{"tasks":["development","meetings"]}' >/dev/null
 
 # Rates, least to most specific: the price list for time not yet billed.
 # See README "Rates" for how one is chosen.
