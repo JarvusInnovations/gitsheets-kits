@@ -46,7 +46,8 @@ Query the DAG: `.agents/skills/specops/scripts/specops next` (what to work on ne
 `mappings/harvest/tests/test_reimport.sh`, `mappings/harvest/tests/test_import.sh` (an import
 against work done in the workspace), `tests/test_sync_lib.py` (the sync module
 library, and every module manifest against `sync/module.schema.json`),
-`tests/test_sync_modules.sh` (the sync runner, offline) and
-`mappings/xero/tests/test_xero_sync.py` (the Xero module, against an invented Xero) must pass;
+`tests/test_sync_modules.sh` (the sync runner, offline),
+`mappings/xero/tests/test_xero_sync.py` (the Xero module, against an invented Xero) and
+`mappings/xero/tests/test_ledger_export.py` (its general ledger, from an invented export) must pass;
 CI runs them on every pull request.
 They need Python 3.11+, `jq`, and `gitsheets` and `gitsheets-axi` 2.22 or later on `PATH`.

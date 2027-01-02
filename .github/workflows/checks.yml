@@ -50,3 +50,6 @@ jobs:
 
       - name: Xero sync module
         run: python3 -I mappings/xero/tests/test_xero_sync.py
+
+      - name: Xero general ledger export
+        run: python3 -I mappings/xero/tests/test_ledger_export.py

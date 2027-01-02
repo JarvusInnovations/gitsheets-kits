@@ -55,3 +55,7 @@ fields = { date_year = "Date:year", date_month = "Date:month" }
 [sheets.journals]
 path = "${{ date_year }}/${{ date_month }}/${{ JournalID }}"
 fields = { date_year = "JournalDate:year", date_month = "JournalDate:month" }
+
+[sheets.general-ledger-journals]
+path = "${{ date_year }}/${{ date_month }}/${{ JournalID }}"
+fields = { date_year = "Date:year", date_month = "Date:month" }
