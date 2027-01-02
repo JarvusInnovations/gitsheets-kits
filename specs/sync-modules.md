@@ -57,7 +57,7 @@ refused with exit 2.
 | `mirror.schemas.source` | yes | `hand-written` (thin contracts, because the vendor publishes no schema), `generated` (from the vendor's published schema) or `inferred` (from the mirror's own records, kept in each sheet's config; below, *Raw mirrors*). |
 | `mirror.schemas.contracts` | unless `inferred` | The folder holding the mirror's contracts, relative to the module. |
 | `mirror.schemas.generate` | `generated` only | The command that generates them from the vendor's schema. |
-| `mirror.sheets` | yes | One entry per mirror sheet: `name`, `contract` (unless the schemas are `inferred`), `resource` (the vendor's resource path, with `{field}` for each parent id, such as `invoices/{invoice_id}/payments`), and `key` (the field holding the vendor's id, default `id`). |
+| `mirror.sheets` | yes | One entry per mirror sheet: `name`, `contract` (unless the schemas are `inferred`), `resource` (the vendor's resource path, with `{field}` for each parent id, such as `invoices/{invoice_id}/payments`), `key` (the field holding the vendor's id, default `id`), and `read_from` (`api`, the default, or `export`: the sheet is filled from a file a person exported from the vendor's screens, never by the mirror step; `resource` then names the report). |
 | `map.produces` | with `map` | The kit sheets the mapping writes, in load order, each with the `contract` that sheet implements and, optionally, `together`: lists of top-level fields that mean something only together (below, *Bringing records in*). |
 | `map.consumes` | with `map` | The mirror sheets the mapping consumes, each with `claimed_by`: the working sheets whose records claim its records (below, *Claimed exactly once*). |
 
@@ -97,7 +97,8 @@ What `sync/mirror.py` holds for a module that mirrors a vendor's records as they
 module uses it.
 
 - **Straight from the API.** Records go from the API's answers into the branch. There is no
-  JSON export to convert first.
+  JSON export to convert first. The exception is a sheet whose manifest entry says
+  `read_from = "export"`, for what the vendor's screens give and its API does not.
 - **One conversion rule.** A field whose value is null is left out, at any depth. A list that
   holds a null, or values of more than one kind, and a whole number too large to keep exactly,
   are kept as their JSON text. Everything else is kept as sent: nested objects stay nested, and
@@ -520,8 +521,8 @@ onto a working branch that holds both kits' sheets. Moving from the first to the
 ## The Xero module
 
 `mappings/xero/` is a `pull` module that only mirrors: one Xero organisation, by the rules of
-*Raw mirrors* and *Reading an API*. One command, `xero_sync.py`, mirrors, validates and does the
-one-time authorisation.
+*Raw mirrors* and *Reading an API*. One command, `xero_sync.py`, mirrors, validates, does the
+one-time authorisation and reads the general ledger's export.
 
 **What it reads.** Every list of the Accounting API whose records have an id, and the lists of
 files, folders, fixed assets and projects, one sheet each (`module.toml`). It does not read
@@ -551,3 +552,36 @@ invoices, expense claims and linked transactions by the id alone.
 most kinds of record: `DateString` on most transactions, `InvoicePaymentServices` on invoices,
 `AddressID` on a contact's addresses, `SortOrder` on journal lines. A schema made from it would
 not say what the mirror holds.
+
+**The general ledger comes from a person's export.** Xero gives its `Journals` only to apps on
+some plans, after an assessment, so `xero_sync.py import-ledger` reads the report "General Ledger
+Detail" as a person exported it from Xero's screens, in Excel form, and writes two sheets to the
+same mirror:
+
+- `general-ledger-journals`, one record per journal with its lines, filed by the year and month
+  of its date, then the report's Journal ID. It complements the API's documents and replaces none.
+- `general-ledger-exports`, one record per file read, by its SHA-256: its name and size, the
+  report's title, organisation and period, the columns, and what it held. It says that a person's
+  export was the source. The file itself is not kept.
+
+What must hold:
+
+- **Columns are found by their header,** in any order. `Date`, `Source`, `Journal ID`, `Debit` and
+  `Credit` must be there, and a refusal names the ones that are not. A column that is not Xero's
+  own, such as a tracking category, is kept under the name in its header.
+- **Values are the report's text.** An amount stays the decimal text in the file, and no amount
+  passes through a float. A date becomes ISO 8601. An empty cell is a field left out.
+- **No line is passed over.** A line with no `Source` is a posting like any other. A row that is
+  neither a posting nor one of the report's own heading or total rows stops the import.
+- **It must add up.** Every journal balances and has one date and one source, and every account's
+  lines add up to the report's own "Net movement" for it. Otherwise nothing is written.
+- **Same organisation.** The export's organisation must be the one the mirror holds, by name.
+- **Running balances are left out,** because they depend on where the report starts and on every
+  earlier line, and so would change under journals that did not.
+- **An import only adds, unless told otherwise.** A journal the mirror has with the same content
+  is left as it is. When a journal it has would change, or falls in the export's period and is not
+  in the export, the import names it, writes nothing and exits 1. `--replace` makes the mirror
+  agree with the export over the export's period; journals outside the period stay. Adding the
+  new journals alone would be wrong: when a document is edited, Xero's report can drop its old
+  journal and list a new one, and holding both would count the posting twice.
+- **The mirror step leaves these sheets alone,** and an import leaves the others alone.
