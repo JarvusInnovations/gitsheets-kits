@@ -1,8 +1,9 @@
 ---
-status: in-progress
+status: done
 depends: [sync-state-files]
 specs:
   - specs/sync-modules.md
+pr: 19
 ---
 
 # Plan: a project lists the tasks it offers
@@ -43,7 +44,7 @@ Out: which people may work on which project; anything about the pair of a projec
 - [x] The mapping lists the active assignments only, sorted, and a project with none gets no `tasks`
 - [x] A workspace filled before the field existed gains it with the mirror unmoved; a project renamed there keeps its name; time entries are not touched; the next run does nothing
 - [x] A list a person wrote is not overwritten, and one removed afterwards stays removed
-- [ ] All checks pass locally and in CI
+- [x] All checks pass locally and in CI
 
 ## Risks / unknowns
 
@@ -56,4 +57,14 @@ Out: which people may work on which project; anything about the pair of a projec
 
 ## Notes
 
+- gitsheets 2.22.1 checks the ids of a list field on a write, in `check <sheet>` and when a listed
+  task is deleted. `check <sheet> <file>` looks at one file's form only and does not resolve them.
+- An open conflict is cleared by the next reconcile that does work. Editing the record to agree
+  and then changing it again before one runs is read as a new change from the old base.
+- No decision record was written: the list on the project is the owner's choice, and the ways of
+  bringing in an added field that were set aside are under *Approach*.
+- CI passed on the commit before this closeout.
+
 ## Follow-ups
+
+None.
