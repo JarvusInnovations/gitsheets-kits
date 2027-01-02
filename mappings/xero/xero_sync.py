@@ -4,6 +4,8 @@
     xero_sync.py mirror <repo> --branch <branch> [--env-file <file>] [--layout <file>]
                         [--full] [--since <time>] [--remove] [--dry-run]
     xero_sync.py validate <repo> --branch <branch>
+    xero_sync.py import-ledger <repo> --branch <branch> --file <export.xlsx>
+                        [--from <date> --to <date>] [--replace] [--dry-run]
     xero_sync.py authorise --env-file <file> [--client-id <id>] [--redirect-uri <uri>] [--scope <scope>]...
 
 mirror sends Xero nothing but GET requests, and the POST that renews its
@@ -20,6 +22,16 @@ that Xero pages are asked only for what changed since the last commit.
   --remove     take out records a whole list no longer returns and Xero answers 404 for
   --dry-run    read, report, write nothing
 
+import-ledger asks Xero nothing. It reads the report "General Ledger Detail" as
+a person exported it to Excel (ledger_export.py, README.md), and adds its
+journals to the mirror, as one commit or none.
+
+  --from, --to  the report's first and last day, as 2026-12-31, when its
+                heading words the period in a way this does not read
+  --replace     where the mirror differs from the export, within the export's
+                period, take the export; without it a difference is reported,
+                nothing is written, and the exit code is 1
+
 Exit 0 up to date; 1 stopped or failed, nothing written, and the next run goes
 on from what was read; 2 usage; 5 up to date but for a collection the mirror
 has read before and Xero now refuses. One never read is named and exits 0.
@@ -33,14 +45,16 @@ import sys
 import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(HERE, '..', '..', 'sync'))
+sys.path[:0] = [HERE, os.path.join(HERE, '..', '..', 'sync')]
 import api  # noqa: E402
+import ledger_export  # noqa: E402
 import mirror  # noqa: E402
 import synclib as sl  # noqa: E402
 
 BASES = {'accounting': 'api.xro/2.0', 'files': 'files.xro/1.0', 'assets': 'assets.xro/1.0', 'projects': 'projects.xro/2.0'}
 NAMES = ('XERO_CLIENT_ID', 'XERO_CLIENT_SECRET', 'XERO_REFRESH_TOKEN')
 UTC = '%Y-%m-%dT%H:%M:%SZ'
+LEDGER, EXPORTS = 'general-ledger-journals', 'general-ledger-exports'
 MARGIN = 300  # seconds asked for again, for clocks that differ and records saved while a run read
 
 # How each resource of the manifest is read. list: the field its records come
@@ -113,6 +127,11 @@ def connect(env_file):
         tenant = orgs[0]
     client.headers['Xero-Tenant-Id'] = tenant
     return client
+
+
+def api_sheets(manifest):
+    """The sheets the mirror step reads: not those filled from a person's export."""
+    return {name: s for name, s in manifest.sheets.items() if s.get('read_from') != 'export'}
 
 
 def read_pages(client, url, how, resource, params, headers):
@@ -213,7 +232,8 @@ def confirm_gone(client, sheet, read, tree):
 
 def cmd_mirror(a):
     manifest = sl.load_manifest(HERE)
-    layout = mirror.read_layout(a.layout, manifest.sheets) if a.layout else None
+    sheets = api_sheets(manifest)
+    layout = mirror.read_layout(a.layout, sheets) if a.layout else None
     if a.full and a.since:
         raise sl.SyncError('--full and --since do not go together', 2)
     tip = sl.rev(a.repo, f'refs/heads/{a.branch}')
@@ -234,7 +254,7 @@ def cmd_mirror(a):
     if keep.resumed:
         log(f'going on with the run started {keep.started}')
     reads = []
-    for sheet in manifest.sheets.values():
+    for sheet in sheets.values():
         name, read = sheet['name'], keep.get(sheet['name'])
         if read is None:
             since, held = state.get(name, {}).get('read_through'), 0
@@ -263,7 +283,7 @@ def cmd_mirror(a):
                 raise sl.SyncError('these credentials reach another organisation than the one this mirror holds; nothing was written')
         reads.append(read)
     if a.remove:
-        for sheet, read in zip(manifest.sheets.values(), reads):
+        for sheet, read in zip(sheets.values(), reads):
             if read.complete and read.records is not None:
                 read.gone = confirm_gone(client, sheet, read, tree)
     s = client.stats
@@ -279,6 +299,68 @@ def cmd_mirror(a):
     if lost:
         log(f'xero: LOST ACCESS to {", ".join(lost)}; the records read before are kept as they were')
     return 5 if lost else 0
+
+
+def cmd_import_ledger(a):
+    if bool(a.first) != bool(a.last):
+        raise sl.SyncError('--from and --to go together', 2)
+    for day in filter(None, (a.first, a.last)):
+        try:
+            good = datetime.date.fromisoformat(day).isoformat() == day
+        except ValueError:
+            good = False
+        if not good:
+            raise sl.SyncError('--from and --to are dates such as 2026-12-31', 2)
+    try:
+        with open(a.file, 'rb') as fh:
+            data = fh.read()
+    except OSError as err:
+        raise sl.SyncError(f'{a.file}: {err.strerror}', 2)
+    tip = sl.rev(a.repo, f'refs/heads/{a.branch}')
+    if not tip:
+        raise sl.SyncError(f'no branch {a.branch} in the mirror; start one with init-mirror')
+    export = ledger_export.read_export(data, os.path.basename(a.file), a.first, a.last)
+    about, tree = export.about, sl.Tree(a.repo, tip)
+    log(f'{about["report"]}, {export.first} to {export.last}: {about["journals"]} journals, {about["lines"]} lines; every journal balances '
+        'and every account adds up to the report\'s own total')
+
+    def plain(name):
+        return ' '.join(name.split()).casefold()
+    earlier = tree.sheet(EXPORTS)
+    names = [r[f] for r in tree.sheet('organisation') for f in ('Name', 'LegalName') if r.get(f)] or [r['organisation'] for r in earlier]
+    if names and plain(about['organisation']) not in map(plain, names):
+        raise sl.SyncError('the export is of another organisation than the one this mirror holds. If it was renamed in Xero, run mirror first '
+                           'and export again; nothing was written')
+
+    added = mirror.read_state(a.repo, a.branch).get(LEDGER, {}).get('fields', {})
+    held = {r['JournalID']: {f: v for f, v in r.items() if f not in added} for r in tree.sheet(LEDGER)}
+    changed, gone = ledger_export.compare(export, held, mirror.same_record)
+    if changed:
+        fields = collections.Counter(f for fs in changed.values() for f in fs)
+        log(f'{len(changed)} journal(s) the mirror holds are different in the export: {some(changed)}')
+        log('  in ' + ', '.join(f'{f} ({n})' for f, n in sorted(fields.items())))
+    if gone:
+        log(f'{len(gone)} journal(s) the mirror holds in this period are not in the export: {some(gone)}')
+    if (changed or gone) and not a.replace:
+        raise sl.SyncError('nothing was written. A document edited or voided in Xero can do this, and so can an export with other columns. '
+                           'If the export is the one to keep, run again with --replace')
+    # An export read before keeps its record, whatever the file is called now.
+    about = next((r for r in earlier if r['sha256'] == about['sha256']), about)
+    manifest = sl.load_manifest(HERE)
+    reads = [mirror.Read(LEDGER, manifest.sheets[LEDGER]['resource'], 'JournalID', export.journals, complete=bool(gone), gone=gone),
+             mirror.Read(EXPORTS, manifest.sheets[EXPORTS]['resource'], 'sha256', [about], complete=False)]
+    _commit, report = mirror.write_mirror(
+        a.repo, a.branch, reads, datetime.datetime.now(datetime.timezone.utc).strftime(UTC),
+        'ledger: Xero\'s General Ledger Detail, exported by a person\n\n'
+        f'Not read from the API. {export.first} to {export.last}, file sha256\n{about["sha256"]}',
+        mirror.read_layout(os.path.join(HERE, 'layout.toml'), manifest.sheets), remove=bool(gone), dry_run=a.dry_run)
+    print('\n'.join(report))
+    return 0
+
+
+def some(ids, most=10):
+    ids = list(ids)
+    return ', '.join(ids[:most]) + (f' and {len(ids) - most} more' if len(ids) > most else '')
 
 
 def cmd_validate(a):
@@ -315,6 +397,15 @@ def main():
     p.add_argument('repo')
     p.add_argument('--branch', required=True)
     p.set_defaults(fn=cmd_validate)
+    p = sub.add_parser('import-ledger')
+    p.add_argument('repo')
+    p.add_argument('--branch', required=True)
+    p.add_argument('--file', required=True)
+    p.add_argument('--from', dest='first')
+    p.add_argument('--to', dest='last')
+    p.add_argument('--replace', action='store_true')
+    p.add_argument('--dry-run', action='store_true')
+    p.set_defaults(fn=cmd_import_ledger)
     p = sub.add_parser('authorise')
     p.add_argument('--env-file', required=True)
     p.add_argument('--client-id')

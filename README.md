@@ -17,7 +17,7 @@ There are two kits:
 | `timesheet/` | An example timesheet repository: settings, sample records, and monthly and yearly totals. |
 | `ledger/` | An example ledger repository holding its customers and one invoice drafted from the timesheet. |
 | `mappings/harvest/` | The Harvest sync module: keeping a mirror of Harvest's records up to date, validating it, the scripts that map it, and a back-test. |
-| `mappings/xero/` | The Xero sync module: a raw mirror of one Xero organisation, straight from its API. It maps nothing. |
+| `mappings/xero/` | The Xero sync module: a raw mirror of one Xero organisation, straight from its API, and its general ledger from a report a person exports. It maps nothing. |
 | `sync/` | The sync module interface: the manifest schema, the shared library and the runner that runs any module. |
 | `scripts/validate.sh` | Checks both examples with gitsheets, and shows that bad records are refused. |
 | `specs/`, `plans/` | What must be true of a contract and its mapping, and the record of each piece of work that built it. |

@@ -4,7 +4,7 @@
 interface = 1
 id = "xero"
 vendor = "xero.com"
-description = "Xero accounting: every list the Accounting API offers for one organisation, and its files, fixed assets and projects."
+description = "Xero accounting: every list the Accounting API offers for one organisation, and its files, fixed assets and projects. The general ledger, from a report a person exports."
 direction = "pull"
 credentials = ["XERO_CLIENT_ID", "XERO_CLIENT_SECRET", "XERO_REFRESH_TOKEN", "XERO_TENANT_ID"]
 
@@ -183,3 +183,18 @@ key = "assetId"
 name = "projects"
 resource = "projects"
 key = "projectId"
+
+# Not from the API: the report "General Ledger Detail", exported by a person and
+# read by import-ledger (README.md, *The general ledger*).
+
+[[mirror.sheets]]
+name = "general-ledger-journals"
+resource = "GeneralLedgerDetail"
+key = "JournalID"
+read_from = "export"
+
+[[mirror.sheets]]
+name = "general-ledger-exports"
+resource = "GeneralLedgerDetail"
+key = "sha256"
+read_from = "export"
