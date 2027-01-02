@@ -15,7 +15,7 @@ $ python3 -I sync/run.py check <workspace>
 
 `sync.sh` takes its paging, stub mode, reshaping, watermark, upserts and run record from the shared library, `sync/synclib.sh`. `map.sh` runs `harvest_to_timesheet.py` in the module calling convention, with `--existing` as both the timesheet and the ledger.
 
-It consumes `users` (claimed by `people`), `clients` (by `clients` and by `customers`), `projects`, `tasks`, `time-entries`, `invoices` and `user-cost-rates` (by `people`, through each cost-rate item's `origin`). Every record of those sheets maps to exactly one record of each, or is listed in `skipped.jsonl` with its reason: a skipped time entry's reason (below, *Entries that are not mapped*), `invoice_without_lines`, `cost_rate_without_account_currency` or `cost_rate_person_missing`.
+It consumes `users` (claimed by `people`), `clients` (by `clients` and by `customers`), `projects`, `tasks`, `time-entries`, `invoices` and `user-cost-rates` (by `people`, through each cost-rate item's `origin`). Every record of those sheets maps to exactly one record of each, or is listed in `skipped.jsonl` with its reason: a skipped time entry's reason (below, *Entries that are not mapped*), `invoice_without_lines`, `cost_rate_without_account_currency` or `cost_rate_person_missing`. Task assignments are read but not claimed: many of them make one project's `tasks`.
 
 Its references keep the spelling its `origin` values have always had, `harvest:<resource>/<id>`. The runner reads that spelling through each mirror sheet's `resource` in the manifest, so `harvest:invoices/9001/payments/8101` is the same reference as `harvest:invoice-payments:8101`.
 
@@ -93,7 +93,7 @@ $ mappings/harvest/sync.sh <mirror-repo> --branch <name> --reconcile <sheet> [--
 ```
 
 - **GET requests only.** It lists `/v2/users`, `/v2/clients`, `/v2/projects`, `/v2/tasks`, `/v2/time_entries`, `/v2/invoices`, `/v2/expenses` and `/v2/estimates` with `updated_since`, follows `links.next` through every page (it refuses a link to another host), pauses `HARVEST_PAUSE` seconds (default 0.3) after each request, and checks it got the `total_entries` the first page announced. Any status but 200 stops the run, naming the resource and status. Every list is fetched before anything is written, so a failed run writes nothing.
-- **Assignments** are what rates by task and by person come from: `/v2/task_assignments` and `/v2/user_assignments`, listed whole on every run with no `updated_since`, so a mirror whose earlier runs did not ask for them catches up.
+- **Assignments** are what each project's task list and the rates by task and by person come from: `/v2/task_assignments` and `/v2/user_assignments`, listed whole on every run with no `updated_since`, so a mirror whose earlier runs did not ask for them catches up.
 - **Payments and cost rates** are lists under a parent, so they are fetched per parent, with no `updated_since`: `/v2/invoices/{id}/payments` for every invoice the run fetched, and `/v2/users/{id}/cost_rates` for every user the mirror holds or the run fetched. Recording a payment changes its invoice's `due_amount`, so the invoice comes back in the same run. A cost-rate change may not touch its user, so every user's cost rates are asked for on every run. Each record gets its parent's id (`invoice_id`, `user_id`), and cost rates their user's slug. The company record is not synced: a full export writes it.
 - **Watermark.** The mirror's `export-runs` sheet holds one record per run: `run_id`, `started_at`, `finished_at`, `mode` (`full` or `since`), `updated_since` when one was used, and `fetched` and `api_total_entries` per API resource and `changed` per sheet. The next run asks for records updated since the latest run's `started_at`, less a safety margin (`--margin`, default 300 seconds), so a record that changed while a run was fetching is fetched again. `--since` overrides it. With no run record and no `--since`, the first run fetches everything.
 - **Same shape as the mirror.** Records are reshaped as the mirror stores them: nested objects flattened to `parent_child` keys, arrays kept as arrays of flattened objects, nulls dropped. Users keep the slug the mirror gave them; a new user gets first-last, with `-<id>` when that is taken; time entries carry `user_slug`.
@@ -160,7 +160,7 @@ invoice-payments/<invoice_id>/<id>.toml
 user-cost-rates/<user_slug>/<id>.toml
 company/<account_id>.toml          (read for the account's currency)
 expenses/<YYYY>/<MM>/<id>.toml, estimates/<YYYY>/<id>.toml   (validated, not mapped yet)
-project-task-assignments/<project_id>/<id>.toml, project-user-assignments/<project_id>/<id>.toml   (today's rates; written by a full export and refreshed whole by every sync)
+project-task-assignments/<project_id>/<id>.toml, project-user-assignments/<project_id>/<id>.toml   (each project's tasks, and today's rates; written by a full export and refreshed whole by every sync)
 roles/   (not read)
 export-runs/<run_id>.toml   (one per export or sync run: the watermark sync.sh reads; the mapping dates a rate changed on re-import by the latest)
 ```
@@ -215,7 +215,7 @@ The `origin` path is Harvest's own API resource name, so `harvest:time_entries/1
 | `invoice_number` | The invoice record |
 | `is_closed` | `x_harvest.approval_status` (it equals approved) |
 | `is_explicitly_locked` | Nowhere: one value throughout |
-| `task_assignment_*`, `user_assignment_*` | The mirror: assignments are out of scope |
+| `task_assignment_*`, `user_assignment_*` | The mirror. A project's `tasks` and the starting rates come from the assignment records themselves, not from these copies. |
 
 **Entries that are not mapped,** each counted in `report.json` under `time_entries.skipped`, with their raw hours × 60:
 
@@ -250,7 +250,19 @@ The `origin` path is Harvest's own API resource name, so `harvest:time_entries/1
 | project `notes`, `bill_by`, `is_fixed_fee`, `budget_by` | `x_harvest.*` | Extension, unchanged |
 | project `budget`, `cost_budget` when `budget_by` is `person`, `task` or `task_fees`; `cost_budget_include_expenses` when it is `project_cost` | `x_harvest.*` | Budgets the kit's budget does not fit, kept as Harvest recorded them |
 | project `hourly_rate` | a Rate record, on active projects billed by project | See *Starting price list* below |
-| task `name`, `is_active`, `billable_by_default` | `name`, `active`, `billable` | Tasks are shared (no `project`); assignments are not mapped |
+| task assignment `project_id`, `task_id`, `is_active` | project `tasks` | The ids of the tasks assigned to the project, each once, sorted. Only assignments with `is_active = true`. See *Task lists* below |
+| task assignment `billable`, `budget` | (dropped) | They stay in the mirror. Its `hourly_rate` is read for the starting price list only |
+| task `name`, `is_active`, `billable_by_default` | `name`, `active`, `billable` | Tasks are shared (no `project`); which projects offer them is on the project |
+
+### Task lists
+
+Harvest ties tasks to projects many to many, through task assignments. The mapping turns the active ones into the project's `tasks`, a plain list of task ids.
+
+- **The assignment's own `is_active` decides.** Whether the task itself is archived stays on the task (`active`), and a tool does not offer an archived task even when it is listed.
+- **A project with no active assignment gets no `tasks` field,** so a tool offers the shared tasks there.
+- **Every listed id is a task the mapping also produced;** it stops with an error otherwise. An assignment whose task is not in the mirror, or was deleted in the workspace, is left out and counted.
+- **A workspace filled before this existed** gains the lists at its next reconcile or import, even when the mirror has not moved. Other edits to the same project stay. If someone already wrote a different list on a project, that project is reported as a conflict and left alone.
+- **To have the ids checked,** the workspace's `.gitsheets/projects.toml` needs the reference the example declares: `[gitsheet.fields.tasks]` with `reference = { sheet = 'tasks' }`. Changing that file makes the rollups stale, so recompute them with `gitsheets-axi rollup`.
 
 ## Billable rates
 
@@ -364,4 +376,6 @@ A Harvest invoice that is `closed` with money still due was written off. The led
 | `cost_check_*` | How often the cost-rate history gives back the cost rate stamped on an entry |
 | `line_unit_price_not_whole_cents` | Lines whose unit price has fractions of a cent; `unit_amount` is rounded, `amount` stays exact |
 | `*_key_collisions`, `key_shortened_from_long_name` | Keys that got a suffix, or were shortened |
+| `project_with_task_list`, `project_without_task_list` | Projects that got a `tasks` list, and those with no active assignment |
+| `task_assignment_inactive_not_listed`, `task_assignment_task_missing`, `task_assignment_task_deleted_here` | Task assignments no list holds, by reason |
 | `entry_task_missing`, `project_client_missing`, `entry_client_differs_from_project_client` | References the mirror cannot resolve |

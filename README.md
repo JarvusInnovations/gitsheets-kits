@@ -33,7 +33,7 @@ A timesheet is made of these records. Each record is one small text file.
 | **Time entry** | One finished block of time one person spent on one day, on one project. | `id`, `person`, `date`, `minutes`, `project` | `task`, `notes`, `billable`, `start`, `end`, `tags`, `corrects`, `origin`; with the billing extension, `billed`, `invoice` and `billed_rate` |
 | **Person** | Someone who records time. | `id`, `name` | `email`, `timezone`, `cost_rates`, `active`, `origin` |
 | **Client** | An organisation the work is for. | `id`, `name` | `customer`, `active`, `origin` |
-| **Project** | A body of work time is recorded against. | `id`, `name` | `client`, `code`, `billable`, `starts_on`, `ends_on`, `billing`, `active`, `origin` |
+| **Project** | A body of work time is recorded against. | `id`, `name` | `client`, `code`, `billable`, `starts_on`, `ends_on`, `billing`, `tasks`, `active`, `origin` |
 | **Task** | A kind of work, such as Design or Meetings. | `id`, `name` | `project`, `billable`, `active`, `origin` |
 | **Done through** (optional) | The date up to which one person's time is finished. | `person`, `through` | `updated_at`, `origin` |
 | **Rate** | What an hour of billable time not yet billed is charged at. | `id`, `amount`, `currency` | `project`, `task`, `person`, `starts_on`, `ends_on`, `notes`, `origin` |
@@ -96,6 +96,20 @@ This is the pattern for any workflow that layers its own state onto time entries
 **Where a record came from.** A record imported from another system keeps `origin`, a reference to the record it came from in that system's mirror (below, *Importing: sync modules*), such as `harvest:time_entries/1690432003`. Importing again finds the record by its `origin` and keeps its id, so a rename in the other system never moves or duplicates a record.
 
 **Tasks can be shared or belong to one project.** A task with no `project` can be used on any project. A task with a `project` belongs to that project only.
+
+**A project can list the tasks it offers.** `tasks` on a project is a plain list of task ids:
+
+```toml
+id = "acme-support"
+name = "Support retainer"
+tasks = ["development", "meetings"]
+```
+
+- **With a list,** a tool offers exactly the listed tasks that are active, and no others. A task that names this project in its own `project` must be listed too, and one that names another project must not be.
+- **With no list** (`tasks` absent or empty), a tool offers the tasks that name this project and the shared ones.
+- **It limits what is offered for new time, not what is valid.** An entry may hold a task the project does not list, so taking a task off a list never makes old time wrong.
+
+The list holds ids and nothing else. A rate for one task on one project is a Rate record. The example's `projects` sheet declares the list as references to `tasks` (`timesheet/.gitsheets/projects.toml`), and gitsheets checks every id in it: a project that lists a task that does not exist is refused, and so is deleting a task a project still lists. `gitsheets-axi check projects` finds both in files edited by hand. A repository set up before this needs those two lines in its own sheet settings; without them the list is allowed but its ids are not checked.
 
 ### Done through
 
@@ -280,7 +294,7 @@ Its settings (`timesheet/.gitsheets/week-approvals.toml`) have their own schema 
 - Approval and review (see above)
 - Running timers: an entry is finished time, and a timer app keeps its own state until it writes one
 - Who may see or edit what (permissions): that belongs to an API gateway in front of the repository (*Who can read what*, above)
-- Which people and tasks are allowed on which project (assignments)
+- Which people are allowed on which project (assignments)
 - Time off (leave). It is a different kind of fact from time worked, and will get its own contract later (person, date range, kind). Until then an organisation may keep logging it to a project of its own, as many trackers have it do.
 - Rounding for billing: store the real minutes, and round when you invoice (`tools/draft_invoices.py --round-up-minutes 30`)
 

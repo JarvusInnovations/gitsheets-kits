@@ -201,11 +201,17 @@ def lines_of(out, name):
     return read_jsonl(f) if os.path.exists(f) else []
 
 
-def bring_in(m, source, repo, tip, mrepo, mirror, base, before, opts, strict):
+def not_yet_given(m, src):
+    """The fields the mapping gained that the state or import file src does not say were brought in."""
+    return [f for f in m.added if f not in (src or {}).get('added', ())]
+
+
+def bring_in(m, source, repo, tip, mrepo, mirror, base, before, opts, strict, new_fields=()):
     """Bring the records a mirror commit maps to onto a workspace commit, three
     ways (threeway.py), on a temporary branch: the real run and the dry run are
     the same work, and only the caller's last step differs. mrepo is the
-    repository holding the mirror, which may be the workspace's. Returns
+    repository holding the mirror, which may be the workspace's. new_fields are
+    those of not_yet_given. Returns
     (tree, skipped, state for the next run, rows, lines)."""
     sl.require_axi()
     wtree = sl.Tree(repo, tip)
@@ -294,6 +300,7 @@ def bring_in(m, source, repo, tip, mrepo, mirror, base, before, opts, strict):
             plans[sheet] = threeway.plan_sheet(
                 sheet, mapped(old, sheet) if base else {}, theirs, ours[sheet], foreign[sheet], gone, before, after,
                 units=p.get('together', ()), first=not base,
+                new_fields=[f for f in p.get('added', ()) if f'{sheet}.{f}' in new_fields],
                 module_conflicts=[c for c in lines_of(new, 'conflicts.jsonl') if c['sheet'] == sheet], **opts)
 
         known = {ref for recs in ours.values() for ref in recs} | {ref for _s, ref in before.conflicts} | \
@@ -446,7 +453,8 @@ def cmd_reconcile(a):
     if stands and not (sl.rev(repo, stands) and sl.is_ancestor(repo, stands, mirror)):
         raise SyncError(f'{a.source}: {a.branch} stands at {stands[:12]}, which is not an ancestor of {mirror[:12]}; '
                         'nothing was changed')
-    if src and not ref and pin == mirror and not any(opts.values()):
+    new_fields = not_yet_given(m, src or imp)
+    if src and not ref and pin == mirror and not new_fields and not any(opts.values()):
         say(f'{a.source}: already reconciled to {mirror}; nothing to do')
         return 0
     if pin and not sl.rev(repo, pin):
@@ -458,6 +466,8 @@ def cmd_reconcile(a):
     say(f'{a.source}: reconciling {mirror}',
         f'last reconciled mirror commit (merge base): {base or "none"}',
         f'mirror files changed since: {len(changed)}')
+    if last and new_fields:
+        say(f'fields the mapping gained, brought in now: {", ".join(new_fields)}')
     # Declared first, so that the older form of the file is gone before gitsheets
     # writes, and the rollups are stamped with the final .gitsheets/.
     start = tip
@@ -465,9 +475,10 @@ def cmd_reconcile(a):
         start = sl.commit_tree(repo, sl.write_tree(repo, tip, {sl.source_path(a.source): sl.render_declaration(ref)}),
                                [tip], 'declared\n')
     tree, skipped, state, rows, lines = bring_in(m, a.source, repo, start, repo, mirror, last,
-                                                 threeway.State.read(src or imp), opts, strict=True)
+                                                 threeway.State.read(src or imp), opts, strict=True,
+                                                 new_fields=new_fields)
     print_report(rows, lines, a.dry_run)
-    files = {sl.state_path(a.source): sl.render_state(a.source, m.id, mirror, skipped, state)}
+    files = {sl.state_path(a.source): sl.render_state(a.source, m.id, mirror, skipped, state, m.added)}
     if imp:
         files[sl.import_path(a.source)] = None
     tree = sl.fresh_rollups(repo, tip, sl.write_tree(repo, tree, files))
@@ -508,6 +519,9 @@ def cmd_import(a):
         raise SyncError(f'{a.source}: the last mirror commit {pin[:12]} is not in {a.mirror_repo}; nothing was changed')
     last = pin or (resolve(mrepo, a.base, 'mirror') if a.base else None)
     say(f'{a.source}: importing {mirror}', f'last imported mirror commit: {last or "none"}')
+    new_fields = not_yet_given(m, imp)
+    if last and new_fields:
+        say(f'fields the mapping gained, brought in now: {", ".join(new_fields)}')
     with tempfile.TemporaryDirectory(prefix='sync-') as tmp:
         # The mirror's repository is only ever read: the temporary branches
         # the module reads by are made in a clone that shares its objects.
@@ -516,12 +530,13 @@ def cmd_import(a):
         if r.returncode != 0:
             raise SyncError(f'cannot read the mirror: {r.stderr.strip()}')
         tree, _skipped, state, rows, lines = bring_in(m, a.source, repo, tip, clone, mirror, last,
-                                                      threeway.State.read(imp), options(a), strict=False)
+                                                      threeway.State.read(imp), options(a), strict=False,
+                                                      new_fields=new_fields)
     print_report(rows, lines, a.dry_run)
     if a.dry_run:
         say(f'dry run: nothing was written; {a.branch} is unchanged')
         return 0
-    tree = sl.write_tree(repo, tree, {sl.import_path(a.source): sl.render_import(a.source, m.id, mirror, state)})
+    tree = sl.write_tree(repo, tree, {sl.import_path(a.source): sl.render_import(a.source, m.id, mirror, state, m.added)})
     if tree == sl.rev(repo, tip, 'tree'):
         say(f'{a.source}: nothing changed')
         return 0

@@ -117,6 +117,11 @@ class Manifest:
     consumes = property(lambda self: self.data.get('map', {}).get('consumes', []))
 
     @property
+    def added(self):
+        """The fields the mapping gained after records were first brought in with it, as <sheet>.<field>."""
+        return sorted(f'{p["sheet"]}.{f}' for p in self.produces for f in p.get('added', ()))
+
+    @property
     def sheets(self):
         return {s['name']: s for s in self.mirror['sheets']}
 
@@ -396,7 +401,8 @@ def _toml_str(s):
     return json.dumps(s, ensure_ascii=False)
 
 
-def _render(head, skipped, state):
+def _render(head, skipped, state, added):
+    head = {**head, **({'added': sorted(added)} if added else {})}
     lines = [f'{k} = {_toml_str(v)}' for k, v in sorted(head.items())]
     for (sheet, ref), c in sorted(state.conflicts.items() if state else ()):
         lines += ['', '[[conflicts]]', f'kind = {_toml_str(c["kind"])}', f'ref = {_toml_str(ref)}',
@@ -410,22 +416,23 @@ def _render(head, skipped, state):
     return ('\n'.join(lines) + '\n').encode()
 
 
-def render_state(name, module, reconciled, skipped=(), state=None):
+def render_state(name, module, reconciled, skipped=(), state=None, added=()):
     """A state file, canonical: keys sorted; what a reconcile left open
-    (state, a threeway.State) and skipped sorted by ref."""
-    return _render({'module': module, 'name': name, 'reconciled': reconciled}, skipped, state)
+    (state, a threeway.State) and skipped sorted by ref. added are the fields
+    the mapping gained later that have been brought in (Manifest.added)."""
+    return _render({'module': module, 'name': name, 'reconciled': reconciled}, skipped, state, added)
 
 
 def import_path(name):
     return f'{IMPORTS_DIR}/{name}.toml'
 
 
-def render_import(name, module, imported, state=None):
+def render_import(name, module, imported, state=None, added=()):
     """An import file: which commit of a mirror kept in another repository the
     workspace was last brought up to. Like the state file it is outside .gitsheets/,
     because every rollup record is stamped with that folder's tree. Not a state file: nothing in this
     repository holds that commit, so no reference can resolve through it."""
-    return _render({'module': module, 'name': name, 'imported': imported}, (), state)
+    return _render({'module': module, 'name': name, 'imported': imported}, (), state, added)
 
 
 def read_import(tree, name):

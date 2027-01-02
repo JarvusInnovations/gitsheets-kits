@@ -269,6 +269,13 @@ project = doc(
             'if': {'properties': {'method': {'const': 'fixed_fee'}}},
             'else': {'not': {'required': ['fee']}},
         },
+        'tasks': {'type': 'array', 'uniqueItems': True, 'items': key('The id of a task record.'),
+                  'description': ('The tasks this project offers for new time: task ids. Absent or empty means there is '
+                                  'no list, and a tool offers the tasks that name this project and the tasks that name '
+                                  'none. When there is a list, a tool offers exactly the listed tasks that are active, '
+                                  'so a task that names this project must be listed too, and one that names another '
+                                  'project must not be. It limits what is offered, not what is valid: an entry may '
+                                  'hold a task that is not listed.')},
         'active': active(),
         'origin': origin(),
     },
@@ -279,7 +286,8 @@ project = doc(
 task = doc(
     'task', 'Task',
     ('A kind of work, such as Design or Meetings. A task with no project can be used on any project; '
-     'a task with a project belongs to that project only.' + EXT),
+     'a task with a project belongs to that project only. A project that lists its tasks narrows what it offers '
+     '(tasks on the project record).' + EXT),
     ['id', 'name'],
     {
         'id': key('Stable, human-readable identifier (design).'),

@@ -5,3 +5,6 @@ implements = ['gitsheets.io/timesheet/project/v1']
 
 [gitsheet.fields.client]
 reference = { sheet = 'clients' }
+
+[gitsheet.fields.tasks]
+reference = { sheet = 'tasks' }

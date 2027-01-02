@@ -125,6 +125,8 @@ refuse $T "a fee on a project billed hourly" projects '{"id":"bad-proj-3","name"
 refuse $T "a budget of both minutes and money" projects '{"id":"bad-proj-4","name":"x","billable":true,"billing":{"method":"hourly","budget":{"minutes":60,"amount":100,"currency":"USD","period":"project"}}}' || fail=1
 refuse $T "a budget with no period" projects '{"id":"bad-proj-5","name":"x","billable":true,"billing":{"method":"hourly","budget":{"minutes":60}}}' || fail=1
 refuse $T "a billing method outside the list" projects '{"id":"bad-proj-6","name":"x","billable":true,"billing":{"method":"retainer"}}' || fail=1
+refuse $T "a project listing a task that does not exist" projects '{"id":"bad-proj-7","name":"x","tasks":["design","no-such-task"]}' || fail=1
+refuse $T "a project listing a task twice" projects '{"id":"bad-proj-8","name":"x","tasks":["design","design"]}' || fail=1
 refuse $T "rate without a currency" rates '{"id":"bad-rate-1","amount":15000}' || fail=1
 refuse $T "rate amount in dollars" rates '{"id":"bad-rate-2","amount":150.5,"currency":"USD"}' || fail=1
 refuse $T "rate currency in lowercase" rates '{"id":"bad-rate-3","amount":15000,"currency":"usd"}' || fail=1
@@ -167,6 +169,7 @@ accept() {
 }
 accept $T "not billed from time, though its time may be marked billable" projects '{"id":"ok-proj-1","name":"Pro bono","billable":true,"billing":{"method":"none"}}' || fail=1
 accept $T "a fixed fee with no fee recorded (as imported)" projects '{"id":"ok-proj-2","name":"Imported fixed fee","billable":true,"billing":{"method":"fixed_fee"}}' || fail=1
+accept $T "an empty task list, which means no list" projects '{"id":"ok-proj-3","name":"Any task","tasks":[]}' || fail=1
 accept $T "a client billed as another customer" clients '{"id":"acme-labs","name":"Acme Labs","customer":"acme"}' || fail=1
 accept $L "a customer with only an id and a name" customers '{"id":"ok-cust-1","name":"Plain Customer"}' || fail=1
 accept $T "start without end (a plain fact)" time-entries \
